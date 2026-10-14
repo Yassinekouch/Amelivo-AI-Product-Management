@@ -1,0 +1,19 @@
+.gradle/
+.kotlin/
+**/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+.local/
+__pycache__/
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pem
+*.key
+downloads/
+Amelivo-Presentation-Kit.zip
+presentation-assets 2/

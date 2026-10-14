@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daytrip Travel</title><style>
+:root{color-scheme:light;--ink:#1d332e;--green:#21594d;--cream:#f6f3eb;--pale:#e2ece2}
+*{box-sizing:border-box}body{margin:0;background:var(--cream);color:var(--ink);font:20px/1.5 system-ui,sans-serif}main{max-width:620px;margin:auto;padding:16px 20px 28px}h1{font-size:30px;line-height:1.2;margin:12px 0 20px;letter-spacing:-.6px}p{margin:12px 0}.brand{font-weight:750;font-size:15px;letter-spacing:1px;color:var(--green)}.tag{font-size:15px;padding:5px 12px;border-radius:30px;display:inline-block;background:#f4dfac}.progress{font-size:16px;margin:16px 0 6px}.card{background:white;border:1px solid #d9e0d6;border-radius:22px;padding:20px;margin:16px 0;box-shadow:0 4px 18px #1d332e07}.muted{font-size:17px;color:#4a6058}.price{font-size:28px;font-weight:750}.line{display:flex;justify-content:space-between;gap:12px;margin:12px 0}button{font:inherit;font-weight:650;min-height:60px;border:0;border-radius:18px;width:100%;margin:8px 0;padding:14px 18px;background:var(--green);color:white;text-align:center;cursor:pointer}button.secondary{background:var(--pale);color:var(--ink)}button:focus-visible{outline:4px solid #c18b26;outline-offset:3px}.check{font-size:44px;color:var(--green)}.notice{border-left:4px solid #c18b26;padding-left:14px;font-size:17px}
+</style></head><body><main id="page" aria-live="polite"></main><script>
+let kind='train',step=0;
+function startDemo(k,s){kind=k==='flight'?'flight':'train';go(s)}
+function go(s){step=s;const flight=kind==='flight',route=flight?'Zürich → London':'Zürich HB → Bern',cost=flight?'CHF 180.00':'CHF 29.00',date='22 October 2026',time=flight?'10:20 → 11:10':'09:32 → 10:28';
+const headings=['Where would you like to go?','Choose your journey','Your traveller','Review your booking','Payment','Booking confirmed'];
+let content='';
+if(s===0)content=`<p>Book your next ${flight?'flight':'train journey'}.</p><section class="card"><div class="line"><span>From</span><strong>${flight?'Zürich':'Zürich HB'}</strong></div><div class="line"><span>To</span><strong>${flight?'London':'Bern'}</strong></div><p>${date} · One adult · One way</p></section><button onclick="go(1)">${flight?'Find flights':'Find trains'}</button>`;
+if(s===1)content=`<p>${route}</p><section class="card"><p><strong>${time}</strong></p><p>${flight?'Direct · Cabin bag included':'Direct · 2nd class · Platform 6'}</p><p>${date}</p><p class="price">${cost}</p><button onclick="go(2)">${flight?'Choose this flight':'Choose this train'}</button></section>`;
+if(s===2)content=`<p>Choose your saved traveller.</p><section class="card"><p><strong>Alex Example</strong></p><p>One adult</p><p class="muted">Sample traveller profile</p></section><button onclick="go(3)">Continue with Alex</button>`;
+if(s===3)content=`<section class="card"><p><strong>${route}</strong></p><p>${date} · ${time}</p><p>Alex Example · One way · One adult</p><p class="price">Total ${cost}</p><p class="muted">${flight?'Changes cost extra.':'Valid for the selected journey.'}</p></section><p>Check the date, route and total.</p><button onclick="go(4)">Continue to payment</button>`;
+if(s===4)content=`<section class="card"><p><strong>Saved card •••• 0000</strong></p><p class="price">Total ${cost}</p></section><p class="notice">Demo payment · No money is charged.</p><button onclick="go(5)">Pay ${cost}</button>`;
+if(s===5)content=`<section class="card"><span class="check" aria-label="Completed">✓</span><p><strong>Your journey is booked</strong></p><p>${route}</p><p>${date} · ${time}</p><p>Alex Example</p><p>Reference: DTR-26-1042</p><p class="muted">Sample ticket · Payment simulated · Not valid for travel</p></section><button onclick="go(0)">Book another journey</button>`;
+document.getElementById('page').innerHTML=`<div class="brand">DAYTRIP TRAVEL</div><p class="tag">${flight?'Flights':'Train tickets'} · One way</p><div class="progress">${s===5?'Complete':`Step ${s+1} of 5`}</div><h1>${headings[s]}</h1>${content}${s>0&&s<5?`<button class="secondary" onclick="go(${s-1})">Go back</button>`:''}<p class="muted">Demonstration fares · No real booking</p>`;
+window.scrollTo(0,0);if(window.DaytripDemo)DaytripDemo.stageChanged(s);
+}
+startDemo('train',0);
+</script></body></html>
