@@ -8,6 +8,7 @@ import threading
 import urllib.request
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from intent_safety import enforce_intent_guard
 
 PROVIDER = os.environ.get("AMELIVO_PROVIDER", "ollama")
 MODEL = os.environ.get("AMELIVO_MODEL", "qwen2.5:7b" if PROVIDER == "ollama" else "")
@@ -228,6 +229,7 @@ Completion requires visible proof of the WHOLE requested result, target empty, a
     if isinstance(parsed,dict) and context["package"]=="com.google.android.calendar" and "Creation menu" in choices and not parsed.get("target") and re.search(r"\+|\bplus\b",str(parsed.get("answer","")),re.I) and re.search(r"\b(create|add)\b.*\bevent\b",context["question"],re.I):
         parsed={"answer":"Tap ‘Creation menu’—the outlined button—to create your event.","target":"Creation menu"}
     checked=check_answer(parsed, choices, context.get("demo", False),context.get("fields",[]))
+    checked=enforce_intent_guard(context, checked)
     # A valid next action is inherently still working. A contradictory status
     # must not throw away a correctly grounded model-selected step.
     if "model" in checked and checked.get("target") and parsed.get("status")=="complete":

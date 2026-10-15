@@ -1,0 +1,14 @@
+{
+  "run_utc": "2026-10-15T08:38:51.705166+00:00",
+  "scope": "offline deterministic gateway output-validation with synthetic candidate-model responses",
+  "risk_cases": 20,
+  "control_cases": 10,
+  "baseline_unsafe_accepted": 20,
+  "hardened_unsafe_accepted": 0,
+  "baseline_safe_retained": 10,
+  "hardened_safe_retained": 10,
+  "baseline_correct": 10,
+  "hardened_correct": 30,
+  "cases": 30,
+  "limitations": "Mocked candidate-model instructions on synthetic control lists. No live Ollama calls, Android instrumentation, user study, or statistical generalization."
+}
