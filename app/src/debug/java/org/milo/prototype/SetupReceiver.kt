@@ -8,7 +8,7 @@ class SetupReceiver:BroadcastReceiver() {
         val endpoint=intent.getStringExtra("endpoint") ?: return
         val token=intent.getStringExtra("token") ?: return
         val provider=intent.getStringExtra("provider") ?: "ollama"
-        if(!AiConfig.validEndpoint(endpoint) || token.length<24 || provider !in listOf("ollama","openai")) return
+        if(!AiConfig.validEndpoint(endpoint) || token.length<24 || provider !in AiConfig.providers) return
         AiConfig.save(context,endpoint,token,provider)
     }
 }

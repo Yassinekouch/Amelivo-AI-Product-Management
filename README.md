@@ -60,8 +60,8 @@ Local credentials, machine settings, build caches, duplicate presentation copies
 4. Choose **Start assistance → Agree and start** the first time, or tap the pinned Amelivo button and agree there. Later, tap the pinned face from any app to start help without entering Amelivo. During a session it reopens the help card without resetting your goal. Android access stays ready after Stop; reading does not start silently in the background.
 5. Choose **Book a train ticket**, **Book a flight**, or **Use my phone**. Travel choices open the actual SBB/SWISS websites in your browser. You can also open another app yourself.
 6. Use **Tell me your goal → Start guided task** (or the pinned button's task entry) for a short overview and remembered screen-by-screen help. AI selects a supported installed app or website; the overview shows the destination. Tap **Let’s begin** to open it automatically. Website search queries are shown before opening. Instructions name the verified button or field and show a gold outline. **I did it** confirms your step without sharing field values and checks the full goal. If completion has visible supporting evidence, Amelivo briefly says All done, closes assistance and stops reading automatically; the pinned face remains ready. Otherwise it gives the next step. **Speak** and **More → Ask a question** add information; **That didn’t work · Try another way** requests a different route. Reviewed conversation stays in RAM until assistance stops; this is not permanent memory or a guarantee of arbitrary-app task completion.
-7. Follow the short instruction and make the tap yourself. The gold outline can mark a visible control. Drag Amelivo’s name or face to move the card. **Smaller** keeps the recommendation visible in a narrower card; **Bigger** restores the controls. Its position stays where you put it. Hide the card for more space; More → Move help to the bottom resets its position.
-8. **Stop assistance** ends screen sharing across all apps.
+7. Follow the current instruction in the help card. **I did it** checks an action, **Check screen** checks after a scroll or gesture, and **Reply** answers a question. Open **More** for voice, card size and other controls. Drag the header to move the card, or hide it for more room.
+8. **Stop** (or **Stop assistance** when the card is collapsed) ends screen sharing across all apps.
 
 Amelivo remains with you when you open the browser or change apps. Editable values and password nodes are omitted; ordinary sign-in, booking and payment navigation labels do not pause the whole session. Banking, messaging and health apps remain private. **More → Keep this app private** excludes an app for the rest of the session.
 
@@ -76,6 +76,24 @@ AI can make mistakes. You choose dates, review amounts and terms, and make all t
 **Keep the Mac awake and USB connected.** The prepared setup uses the free local Ollama qwen2.5:7b model on this computer. No paid API key is needed. The model is not embedded in the phone APK. The launcher pairs the app securely over USB/emulator forwarding; no public network server is opened.
 
 Before each ordinary request, the app shows the question and screen labels sent to your connected AI. No screenshots, audio recordings or request-content logs are saved. Common contact/long-number patterns are redacted. These safeguards are heuristic, so inspect the preview and keep private information to yourself.
+
+### Remote Agnes AI on Windows
+
+Start the Android emulator and build the debug APK from the current source. In PowerShell at the project root, set the SDK path to your installation and enter your Agnes API key at the masked prompt:
+
+```powershell
+$env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
+$env:AMELIVO_PROVIDER = 'agnes'
+$env:AMELIVO_MODEL = 'agnes-2.5-flash'
+$env:AGNES_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Agnes API key' -AsSecureString)).Password
+try {
+    py -3 tools\start_milo.py --switch-provider
+} finally {
+    Remove-Item Env:AGNES_API_KEY
+}
+```
+
+The gateway sends reviewed questions, permitted screen labels and recent task context to the Agnes Chat Completions endpoint. The APK stores only its gateway pairing code. The launcher requires an explicit `--switch-provider` to replace a running gateway that uses another provider.
 
 ## Files
 

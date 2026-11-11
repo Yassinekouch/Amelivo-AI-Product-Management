@@ -1,8 +1,77 @@
+import json
+import os
 import unittest
 from unittest.mock import patch
 import milo_server as m
 
 class GatewayTests(unittest.TestCase):
+    def test_existing_search_query_is_not_a_booking_result(self):
+        editor = m.SEARCH_QUERY_EDITOR
+        data = self.payload(task=True)
+        data.update(package="com.google.android.googlequicksearchbox", question="Find an SBB train ticket",
+                    labels=[editor, "Sponsored Results", "Train tickets"], controls=[editor], can_scroll_forward=True)
+        wrong = {"answer": f"Tap ‘{editor}’ to open the booking page.", "target": editor, "action": "tap"}
+        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps(wrong)}}) as request:
+            reply = m.generate(m.validate(data))
+        self.assertEqual((reply["action"], reply["target"]), ("scroll", ""))
+        self.assertNotIn(editor, request.call_args.args[1]["format"]["properties"]["target"]["enum"])
+        clarify = {"answer": "Where are you traveling from and to?", "target": "", "action": "clarify"}
+        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps(clarify)}}):
+            self.assertEqual(m.generate(m.validate(data))["action"], "scroll")
+
+    def test_explicit_query_edit_uses_the_editor_without_promising_navigation(self):
+        editor = m.SEARCH_QUERY_EDITOR
+        data = self.payload(task=True)
+        data.update(package="com.google.android.googlequicksearchbox", question="Change my search to SBB",
+                    labels=[editor], controls=[editor])
+        result = {"answer": f"Tap ‘{editor}’ to open the booking page.", "target": editor, "action": "tap"}
+        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps(result)}}):
+            reply = m.generate(m.validate(data))
+        self.assertEqual(reply["target"], editor)
+        self.assertEqual(reply["answer"], "Tap ‘Edit search query’ to change the search terms.")
+
+    def test_browser_search_can_collect_details_directly_in_the_page(self):
+        data = self.payload(task=True)
+        data.update(package="com.android.chrome", question="Buy a train ticket", labels=["Search", "Focused field: Search"],
+                    controls=["Search"], fields=["Search"])
+        clarification = {"answer": "Where are you traveling from and to?", "target": "", "action": "clarify"}
+        write = {"answer": "Enter ‘train tickets’ in ‘Search’.", "target": "Search", "action": "write"}
+        with patch.object(m, "post_json", side_effect=[{"message": {"content": json.dumps(x)}} for x in (clarification, write)]) as request:
+            answer = m.generate(m.validate(data))
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual((answer["action"], answer["target"]), ("write", "Search"))
+
+    def test_unfocused_search_prompts_tap_after_repeated_clarification(self):
+        data = self.payload(task=True)
+        data.update(package="com.android.chrome", question="Find a book", labels=["Search"], controls=["Search"], fields=["Search"])
+        clarification = {"answer": "Which book are you looking for?", "target": "", "action": "clarify"}
+        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps(clarification)}}):
+            self.assertEqual(m.generate(m.validate(data))["action"], "tap")
+            data["labels"].append("Filled field: Search")
+            self.assertEqual(m.generate(m.validate(data))["action"], "clarify")
+
+    @patch.object(m, "PROVIDER", "agnes")
+    @patch.object(m, "MODEL", "agnes-2.5-flash")
+    @patch.dict(os.environ, {"AGNES_API_KEY": "fixture-key"})
+    def test_agnes_guidance_and_launch_plan_use_chat_completions(self):
+        answer = {"answer": "Tap Brightness.", "target": "Brightness"}
+        plan = {"app_package": "com.android.settings", "website": "none", "destination": "",
+                "travel_mode": "driving", "desired_result": "Adjust brightness", "clarification": ""}
+        responses = [{"choices": [{"message": {"content": "```json\n" + json.dumps(answer) + "\n```"}}]},
+                     {"choices": [{"message": {"content": json.dumps(dict(plan, website="", travel_mode=""))}}]}]
+        with patch.object(m, "post_json", side_effect=responses) as request:
+            self.assertEqual(m.generate(m.validate(self.payload()))["target"], "Brightness")
+            data = {"provider": "agnes", "goal": "Adjust brightness",
+                    "apps": [{"package": "com.android.settings", "name": "Settings"}]}
+            self.assertEqual(m.plan_task(data), plan)
+        self.assertEqual(request.call_count, 2)
+        for call in request.call_args_list:
+            url, body, key = call.args
+            self.assertEqual(url, "https://apihub.agnes-ai.com/v1/chat/completions")
+            self.assertEqual(key, "fixture-key")
+            self.assertEqual(body["model"], "agnes-2.5-flash")
+            self.assertEqual([message["role"] for message in body["messages"]], ["system", "user"])
+
     def test_valid_pending_action_is_not_discarded_for_wrong_completion_flag(self):
         import json
         response={"answer":"Tap Brightness.","target":"Brightness","status":"complete","evidence":["Brightness"],"progress":"Finished"}
@@ -99,6 +168,83 @@ class GatewayTests(unittest.TestCase):
         with patch.object(m,"post_json",return_value={"message":{"content":'{"answer":"Tap Start date.","target":"Start date"}'}}) as request:
             m.generate(m.validate(data))
             self.assertNotIn("Add title",request.call_args.args[1]["format"]["properties"]["target"]["enum"])
+
+    def test_sbb_results_header_without_visible_train_guides_scroll(self):
+        controls = ["From", "To", "Tue, 10.11 · 18:53 dep.", "Earlier connections"]
+        data = self.payload(task=True)
+        data.update(package="com.android.chrome", question="SBB买票",
+                    labels=controls + ["Select connection.", "Filled field: From", "Filled field: To"],
+                    controls=controls, fields=["From", "To"])
+        result = {"answer": "向下滚动，查看可选车次。", "target": "", "action": "scroll"}
+        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps(result)}}) as request:
+            reply = m.generate(m.validate(data))
+        request.assert_called_once()
+        self.assertEqual(reply["status"], "working")
+        self.assertEqual(reply["answer"], result["answer"])
+        self.assertEqual(reply["action"], "scroll")
+        self.assertEqual(reply["target"], "")
+
+    def test_results_heading_cannot_be_tapped_and_retry_can_generate_scroll(self):
+        data = self.payload(task=True)
+        data.update(package="com.android.chrome", question="Find a product in the results",
+                    labels=["Choose a product", "Filters"], controls=["Filters"])
+        replies = [{"answer": "Tap ‘Choose a product’.", "target": "Choose a product", "action": "tap"},
+                   {"answer": "Scroll down to see the matching products.", "target": "", "action": "scroll"}]
+        with patch.object(m, "post_json", side_effect=[{"message": {"content": json.dumps(reply)}} for reply in replies]) as request:
+            answer = m.generate(m.validate(data))
+        self.assertEqual(answer["action"], "scroll")
+        retry = json.loads(request.call_args.args[1]["messages"][1]["content"])
+        self.assertEqual(retry["rejected_target"], "Choose a product")
+        self.assertNotIn("Choose a product", retry["controls"])
+
+    def test_repeated_read_only_target_only_offers_scroll_when_screen_supports_it(self):
+        data = self.payload(task=True)
+        data.update(question="Find a product", labels=["Choose a product", "Filters"], controls=["Filters"])
+        invalid = {"answer": "Tap ‘Choose a product’.", "target": "Choose a product", "action": "tap"}
+        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps(invalid)}}):
+            self.assertEqual(m.generate(m.validate(dict(data, can_scroll_forward=True)))["action"], "scroll")
+            self.assertEqual(m.generate(m.validate(dict(data, can_scroll_forward=False)))["action"], "clarify")
+
+    def test_sbb_results_retry_rejects_editing_station_and_keeps_train_row(self):
+        train = "19:04 – 21:28 · Direct"
+        controls = ["From", "To", "Earlier connections", train]
+        data = self.payload(task=True)
+        data.update(package="com.android.chrome", question="Buy a train ticket on SBB",
+                    labels=controls + ["Select connection.", "Filled field: From", "Filled field: To"], controls=controls, fields=["From", "To"])
+        wrong = {"answer": "Write ‘Zurich’ in ‘To’.", "target": "To"}
+        valid = {"answer": f"Tap ‘{train}’ to see the connection details.", "target": train}
+        replies = [{"message": {"content": json.dumps(answer)}} for answer in (wrong, valid)]
+        with patch.object(m, "post_json", side_effect=replies) as request:
+            reply = m.generate(m.validate(data))
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(reply["target"], train)
+        self.assertNotIn("To", request.call_args.args[1]["format"]["properties"]["target"]["enum"])
+
+    def test_generic_form_repair_keeps_filled_fields_and_generates_clarification(self):
+        data = self.payload(task=True)
+        data.update(package="com.google.android.calendar", question="创建一个会议",
+                    labels=["Title", "Filled field: Title", "Date"], controls=["Title", "Date"], fields=["Title"])
+        replies = ["not JSON", json.dumps({"answer": "这个会议安排在哪一天？", "target": "", "action": "clarify"})]
+        with patch.object(m, "post_json", side_effect=[{"message": {"content": raw}} for raw in replies]) as request:
+            reply = m.generate(m.validate(data))
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(reply["action"], "clarify")
+        payload = json.loads(request.call_args.args[1]["messages"][1]["content"])
+        self.assertEqual(payload["protected_fields"], ["Title"])
+        self.assertEqual(payload["controls"], ["Date"])
+
+    def test_explicit_edit_keeps_filled_field_available(self):
+        data = self.payload(task=True)
+        data.update(question="Change the title to Lunch", labels=["Title", "Filled field: Title"], controls=["Title"], fields=["Title"])
+        result = {"answer": "Write ‘Lunch’ in ‘Title’.", "target": "Title", "action": "write"}
+        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps(result)}}):
+            self.assertEqual(m.generate(m.validate(data))["action"], "write")
+
+    def test_chinese_tap_verifies_exact_caption_and_does_not_allow_second_step(self):
+        reply = {"answer": "点击「Sound & vibration」，打开声音设置。", "target": "Sound & vibration", "action": "tap"}
+        self.assertEqual(m.check_answer(reply, ["Sound & vibration"])["action"], "tap")
+        reply["answer"] = "点击「Sound & vibration」，然后点击「Volume」。"
+        self.assertEqual(m.check_answer(reply, ["Sound & vibration"])["target"], "")
     def test_writing_requires_a_real_field_target(self):
         reply=m.check_answer({"answer":"Write ‘Geneva’ in Search.","target":"Search"},["Search"],fields=[])
         self.assertIn("cannot verify",reply["answer"])

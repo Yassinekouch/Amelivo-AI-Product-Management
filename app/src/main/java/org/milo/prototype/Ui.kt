@@ -33,7 +33,7 @@ object Ui {
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(c,9); bottomMargin = dp(c,3) }
         setOnClickListener { action() }
     }
-    fun page(a: Activity, title: String, eyebrow: String = "AMELIVO  /  A LITTLE HELP, WHEN YOU CHOOSE"): LinearLayout {
+    fun page(a: Activity, title: String, eyebrow: String = "AMELIVO  /  A LITTLE HELP, WHEN YOU CHOOSE", showSessionStop: Boolean = true): LinearLayout {
         val outer = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(cream) }
         outer.setOnApplyWindowInsetsListener { v, inset ->
             v.setPadding(inset.systemWindowInsetLeft,inset.systemWindowInsetTop,inset.systemWindowInsetRight,inset.systemWindowInsetBottom); inset
@@ -42,7 +42,7 @@ object Ui {
         val body = column(a)
         body.addView(text(a,eyebrow,13f,true)); body.addView(text(a,title,32f,true))
         scroll.addView(body); outer.addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
-        if (AmelivoService.instance?.active == true) {
+        if (showSessionStop && AmelivoService.instance?.active == true) {
             val stop=button(a,"Stop assistance") { AmelivoService.instance?.stopSession(); a.recreate() }
             sessionControls.removeAll { it.get()==null }; sessionControls.add(java.lang.ref.WeakReference(stop)); outer.addView(stop)
         }

@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.LinearLayout
 import android.widget.Toast
 import org.milo.prototype.Ui.action
 import org.milo.prototype.Ui.copy
@@ -21,32 +20,24 @@ class MainActivity : Activity() {
     override fun onResume() { super.onResume(); window.decorView.postDelayed({ if(!isFinishing) render() },400) }
     private fun render() {
         val running=AmelivoService.instance?.active==true
-        val body=Ui.page(this,"Hello, I’m Amelivo.","A FRIENDLY HAND, WHEN YOU NEED ONE")
-        val hello=Ui.column(this).apply { background=Ui.bg(Ui.peach,Ui.dp(context,28).toFloat()); gravity=android.view.Gravity.CENTER_HORIZONTAL }
-        hello.addView(CompanionView(this),LinearLayout.LayoutParams(Ui.dp(this,116),Ui.dp(this,116)))
-        hello.addView(Ui.text(this,if(running) "I’m here with you." else "Let’s make things easier.",24f,true).apply { gravity=android.view.Gravity.CENTER })
-        hello.addView(Ui.text(this,"One clear step at a time. You stay in control.",19f).apply { gravity=android.view.Gravity.CENTER })
-        body.addView(hello)
+        val body=Ui.page(this,"What can I help you do?","AMELIVO",showSessionStop=false)
+        body.copy("Tell me your goal. I’ll look at your screen and suggest one step at a time.",19f)
         when {
-            running -> body.copy("Ready when you are. Open an app or choose a task below.",18f)
+            running -> body.action("Tell me your goal",true) { AmelivoService.instance?.askTask() }
             AmelivoService.instance!=null -> {
-                body.copy("Android access is ready. Screen reading stays off until you start.",18f)
                 body.action("Start assistance",true) { if(getSharedPreferences("preferences",0).getBoolean("sharing_explained",false)) startAgreedSession() else sessionConsent() }
-                body.action("Not now") { AmelivoService.instance?.stopSession(); render() }
+                body.copy("Screen reading starts when you choose Start assistance.",16f)
             }
             else -> {
                 if(waiting) body.copy("Screen sharing is still off. You can start when you are ready.",18f)
                 body.action("Start Amelivo",true) { pending=null; explainPermission() }
             }
         }
-        body.copy("What would you like help with?",23f,true)
-        if(running) body.action("Tell me your goal",true) { AmelivoService.instance?.askTask() }
+        body.copy("Examples",19f,true)
         body.action("Book a train ticket") { beginTask("train") }
         body.action("Book a flight") { beginTask("flight") }
         body.action("Use my phone") { beginTask("phone") }
         body.action("Settings & voice") { preferences() }
-        body.copy("Your choices. Your pace.",20f,true)
-        body.copy("Amelivo explains; you make every tap. Screen sharing needs your permission, and you can stop at any time.",16f)
     }
     private fun explainPermission() {
         AlertDialog.Builder(this).setTitle("Let Amelivo help with your screen?")

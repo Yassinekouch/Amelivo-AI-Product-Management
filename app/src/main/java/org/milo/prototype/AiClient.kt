@@ -16,10 +16,14 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 object AiConfig {
+    val providers = mapOf("ollama" to "Local Ollama", "openai" to "OpenAI", "agnes" to "Agnes AI")
     private fun prefs(c:Context)=c.getSharedPreferences("ai_connection",0)
     fun endpoint(c:Context)=prefs(c).getString("endpoint","http://127.0.0.1:8765")!!
     fun provider(c:Context)=prefs(c).getString("provider","ollama")!!
-    fun destination(c:Context)=if(provider(c)=="ollama") "the local AI on your computer" else "OpenAI through your connected server"
+    fun destination(c:Context)=when(val selected=provider(c)) {
+        "ollama" -> "the local AI on your computer"
+        else -> "${providers[selected]} through your connected server"
+    }
     fun validEndpoint(raw:String):Boolean = try { val u=URI(raw); u.userInfo==null && u.query==null && u.fragment==null && (u.scheme=="https" && !u.host.isNullOrBlank() || u.scheme=="http" && u.host in listOf("127.0.0.1","localhost")) } catch(_:Exception) { false }
     private fun key():SecretKey {
         val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -28,10 +32,15 @@ object AiConfig {
         }.generateKey()
     }
     fun save(c:Context,endpoint:String,token:String,provider:String) {
-        require(validEndpoint(endpoint) && token.length>=24 && provider in setOf("ollama","openai"))
+        require(validEndpoint(endpoint) && token.length>=24 && provider in providers)
         val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE,key()) }
         val encrypted=cipher.doFinal(token.toByteArray())
-        prefs(c).edit().putString("endpoint",endpoint.trimEnd('/')).putString("provider",provider).putString("token",Base64.encodeToString(cipher.iv+encrypted,Base64.NO_WRAP)).apply()
+        val address=endpoint.trimEnd('/')
+        if(provider!=this.provider(c) || address!=this.endpoint(c)) {
+            AmelivoService.instance?.takeIf { it.active }?.stopSession()
+            c.getSharedPreferences("preferences",0).edit().remove("sharing_explained").apply()
+        }
+        prefs(c).edit().putString("endpoint",address).putString("provider",provider).putString("token",Base64.encodeToString(cipher.iv+encrypted,Base64.NO_WRAP)).apply()
     }
     fun token(c:Context):String = try {
         val bytes=Base64.decode(prefs(c).getString("token","")!!,Base64.NO_WRAP)
@@ -63,7 +72,7 @@ class AiClient(private val context:Context) {
             return LaunchPlan(app,website,result.optString("desired_result").take(250),result.optString("clarification").take(250))
         } finally { conn.disconnect(); if(connection===conn) connection=null }
     }
-    data class Reply(val text:String,val target:String="",val fromModel:Boolean=false,val status:String="working",val evidence:List<String> = emptyList(),val recovery:Boolean=false,val visibleGuidance:Boolean=false,val progress:String="",val retry:Boolean=false)
+    data class Reply(val text:String,val target:String="",val fromModel:Boolean=false,val status:String="working",val evidence:List<String> = emptyList(),val recovery:Boolean=false,val visibleGuidance:Boolean=false,val progress:String="",val retry:Boolean=false,val action:String="")
     @Volatile private var connection:HttpURLConnection?=null
     fun cancel() { connection?.disconnect(); connection=null }
     fun call(screen:Guide.Screen,question:String,history:List<String> = emptyList(),task:Boolean=false,verifyResult:Boolean=false,checkpoint:String="",dialogue:List<String> = emptyList(),requests:List<String> = emptyList(),goal:String=question):Reply {
@@ -78,6 +87,7 @@ class AiClient(private val context:Context) {
         payload.put("checkpoint",checkpoint.take(300))
         payload.put("local_date",java.time.LocalDate.now().toString()).put("timezone",java.time.ZoneId.systemDefault().id)
         payload.put("fields",JSONArray(screen.fields.take(20)))
+        payload.put("can_scroll_forward",screen.canScrollForward)
         payload.put("confirmed_fields",JSONArray(screen.confirmedFields.take(20)))
         val conn=URL(AiConfig.endpoint(context)+"/ask").openConnection() as HttpURLConnection
         connection=conn
@@ -91,7 +101,7 @@ class AiClient(private val context:Context) {
             val result=JSONObject(raw)
             val target=result.optString("target","")
             if(target.isNotEmpty() && !(if(screen.isBookingDemo) target in screen.controls else ScreenPolicy.usableTarget(target,screen.controls))) return Reply("The AI mentioned a control I cannot verify on this screen. Please ask again or ask a person.")
-            return Reply(result.getString("answer").take(650),target,result.has("model"),result.optString("status","working"),result.optJSONArray("evidence")?.let { a -> (0 until a.length()).map { a.getString(it) }.filter { it in screen.labels } } ?: emptyList(),result.optBoolean("recovery",false),result.optString("source")=="visible-controls",result.optString("progress","").take(300))
+            return Reply(result.getString("answer").take(650),target,result.has("model"),result.optString("status","working"),result.optJSONArray("evidence")?.let { a -> (0 until a.length()).map { a.getString(it) }.filter { it in screen.labels } } ?: emptyList(),result.optBoolean("recovery",false),result.optString("source")=="visible-controls",result.optString("progress","").take(300),action=result.optString("action"))
         } finally { conn.disconnect(); if(connection===conn) connection=null }
     }
 }

@@ -36,6 +36,7 @@ class AmelivoService : AccessibilityService() {
     private var more=false
     private var demoAi=false
     private var answerSource=""
+    private var nextAction=""
     private var targetLabel=""
     private var userGoal=""
     private var taskCheckpoint=""
@@ -51,12 +52,16 @@ class AmelivoService : AccessibilityService() {
     private val fieldKeys=mutableMapOf<String,String>()
     private var lastWritingKey:String?=null
     private var lastWritingLabel=""
-    fun setGoal(goal:String) { requestVersion++; ai?.cancel(); busy=false; answerSource=""; targetLabel=""; userGoal=goal.take(300); taskCheckpoint=""; taskHistory.clear(); confirmedFieldKeys.clear(); lastWritingKey=null; taskActive=false; finishingTask=false; overviewPending=false; guidedScreen=null }
+    fun setGoal(goal:String) { requestVersion++; ai?.cancel(); busy=false; answerSource=""; nextAction=""; targetLabel=""; userGoal=goal.take(300); taskCheckpoint=""; taskHistory.clear(); confirmedFieldKeys.clear(); lastWritingKey=null; taskActive=false; finishingTask=false; overviewPending=false; awaitingLaunch=false; guidedScreen=null }
     fun askTask() { compose() }
     private fun startTask(goal:String) {
-        awaitingLaunch=false
-        conversation.user(goal)
         setGoal(goal); taskActive=true; panel=true; more=false
+        conversation.user(userGoal)
+        val current=readScreen()
+        if(GuidanceContext.startOnCurrentScreen(current,packageName,userGoal)) {
+            sendQuestion(current,userGoal)
+            return
+        }
         overviewPending=true; last="Let’s look at how to do this…"; refreshOverlay()
         val client=ai ?: return
         val goal=userGoal; val version=++requestVersion
@@ -68,19 +73,26 @@ class AmelivoService : AccessibilityService() {
             val plan=try { client.plan(goal,apps,dialogue) } catch(_:Exception) { null }
             val reply=try { client.call(Guide.Screen("overview",emptySet(),true,packageName),"OVERVIEW: $goal") } catch(_:Exception) { AiClient.Reply("Open the app or website you want to use. We’ll work through it one step at a time.") }
             handler.post { if(active && taskActive && version==requestVersion) {
-                overviewPending=false; taskHistory.add("Overview: "+reply.text.take(190))
-                if(plan?.clarification?.isNotBlank()==true) { awaitingLaunch=true; conversation.assistant(plan.clarification); say(plan.clarification); return@post }
+                taskHistory.add("Overview: "+reply.text.take(190))
+                if(plan?.clarification?.isNotBlank()==true) { overviewPending=false; awaitingLaunch=true; conversation.assistant(plan.clarification); say(plan.clarification); return@post }
                 val destination=when(plan?.website) { "sbb" -> "SBB website"; "swiss" -> "SWISS website"; "search" -> "Google Search: ${plan.result}"; else -> apps[plan?.app] }
                 say(reply.text)
                 overlayDialog(AlertDialog.Builder(this).setTitle("Here’s the idea").setMessage(reply.text+"\n\nI’ll remember: $goal. "+(if(destination!=null) "I’ll open $destination, then guide you on its screen." else "Open your app, and I’ll help with each screen."))
                     .setPositiveButton("Let’s begin") { _,_ ->
+                        overviewPending=false
                         val url=when(plan?.website) { "sbb" -> "https://www.sbb.ch/en/"; "swiss" -> "https://www.swiss.com/ch/en/homepage"; "search" -> "https://www.google.com/search?q="+java.net.URLEncoder.encode(plan.result,"UTF-8"); else -> null }
                         val intent=if(url!=null) Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)) else plan?.app?.takeIf { it in apps }?.let { packageManager.getLaunchIntentForPackage(it) }
                         if(intent!=null) try { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); say("I’ve opened ${destination ?: "your app"}. Let’s look at the next step.") } catch(_:Exception) { say("I couldn’t open it. Please open the app, and I’ll guide you there.") }
                         changedAt=SystemClock.elapsedRealtime(); guidedScreen=null
-                    })
+                    }
+                    .setNegativeButton("Cancel") { _,_ -> cancelTaskStart() }
+                    .setOnCancelListener { cancelTaskStart() })
             } }
         }
+    }
+    private fun cancelTaskStart() {
+        setGoal("")
+        say("Tell me what you’d like help with whenever you’re ready.")
     }
     private val targetBounds=mutableMapOf<String,Rect>()
     private var highlight:android.view.View?=null
@@ -124,8 +136,10 @@ class AmelivoService : AccessibilityService() {
                 screen=current; changedAt=SystemClock.elapsedRealtime(); offered=false; quietHint=false
                 tts?.stop()
                 if(!overviewPending && !preserveAction) { requestVersion++; ai?.cancel(); busy=false }
-                targetLabel=""; answerSource=""
-                if(taskActive) {
+                targetLabel=""; answerSource=""; nextAction=""
+                if(awaitingLaunch || overviewPending) {
+                    // Keep the question or confirmation visible until the person responds.
+                } else if(taskActive) {
                     last=if(current.safe) "Our goal: $userGoal. Let me check the next step…" else Guide.next(current)
                 } else if(current.isBookingDemo) {
                     panel=true; more=false; targetLabel=Guide.target(current).orEmpty(); last=Guide.next(current); answerSource="Screen guidance"
@@ -134,8 +148,8 @@ class AmelivoService : AccessibilityService() {
                 if(panel || wasSafe != current.safe) refreshOverlay()
             }
             if(overlay!=null && overlaySpace().second!=overlayHeight) refreshOverlay()
-            if(taskActive && !overviewPending && screen.safe && !busy && SystemClock.elapsedRealtime()-changedAt>=1800 && guidedScreen?.let { sameContent(it,screen) } != true) {
-                guidedScreen=screen; sendQuestion(screen,userGoal)
+            if(taskActive && !overviewPending && !awaitingLaunch && screen.safe && !busy && SystemClock.elapsedRealtime()-changedAt>=1800 && guidedScreen?.let { sameContent(it,screen) } != true) {
+                sendQuestion(screen,userGoal)
             }
             if(proactive && screen.safe && screen.key!="done" && !offered && SystemClock.elapsedRealtime()-changedAt >= 45000) {
                 offered=true; quietHint=true; refreshOverlay()
@@ -205,12 +219,13 @@ class AmelivoService : AccessibilityService() {
             if(pkg != packageName && (ScreenPolicy.blockedPackage(pkg) || pkg in privateApps)) return Guide.Screen("paused",emptySet(),false,pkg)
             if(pkg != packageName && !continuous && pkg !in allowedApps) return Guide.Screen("permission",emptySet(),false,pkg)
             val labels=mutableSetOf<String>(); val controls=mutableSetOf<String>(); var visited=0
+            var canScrollForward=false
             val fields=mutableSetOf<String>()
             val confirmed=mutableSetOf<String>()
             val ambiguous=mutableSetOf<String>()
             targetBounds.clear(); fieldKeys.clear()
             fun control(value:String,rect:Rect) {
-                if(value in ambiguous) return
+                if(rect.isEmpty || value in ambiguous) return
                 val previous=targetBounds[value]
                 if(previous!=null && previous!=rect) { ambiguous.add(value); controls.remove(value); fields.remove(value); targetBounds.remove(value) }
                 else { controls.add(value); targetBounds[value]=rect }
@@ -219,6 +234,16 @@ class AmelivoService : AccessibilityService() {
                 if(depth>30 || visited++>350) return
                 if(node.isPassword) return
                 if(node.isVisibleToUser) {
+                    if(!node.isEditable && ScreenPolicy.isSearchQueryEditor(node.viewIdResourceName)) {
+                        if(node.isClickable && node.isEnabled && labels.size<100) {
+                            val caption=ScreenPolicy.SEARCH_QUERY_EDITOR
+                            val bounds=Rect(); node.getBoundsInScreen(bounds)
+                            labels.add(caption); control(caption,bounds)
+                        }
+                        // The child text is the existing query, not another control.
+                        return
+                    }
+                    if(node.isScrollable && node.actionList.any { it.id==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || it.id==AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id }) canScrollForward=true
                     // An unlabeled clickable list row can have its public caption several
                     // levels below it. Keep the row's caption together, rather than pointing
                     // at an ambiguous city/address fragment from a different result.
@@ -276,8 +301,8 @@ class AmelivoService : AccessibilityService() {
             root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focused -> try { if(focused.isEditable) visit(focused,0) } finally { focused.recycle() } }
             visit(root,0)
             val trustedDemo=pkg==Guide.TRAVEL_PACKAGE && packageManager.checkSignatures(packageName,pkg)==android.content.pm.PackageManager.SIGNATURE_MATCH
-            if(pkg==packageName || trustedDemo) return Guide.recognize(pkg,labels).copy(labels=labels,controls=controls,fields=fields,confirmedFields=confirmed.intersect(fields))
-            return Guide.Screen(if(labels.isEmpty()) "unknown" else "external",labels,labels.isNotEmpty(),pkg,controls,fields,confirmed.intersect(fields))
+            if(pkg==packageName || trustedDemo) return Guide.recognize(pkg,labels).copy(labels=labels,controls=controls,fields=fields,confirmedFields=confirmed.intersect(fields),canScrollForward=canScrollForward)
+            return Guide.Screen(if(labels.isEmpty()) "unknown" else "external",labels,labels.isNotEmpty(),pkg,controls,fields,confirmed.intersect(fields),canScrollForward)
         } finally { root.recycle() }
     }
     fun notification() {
@@ -291,7 +316,7 @@ class AmelivoService : AccessibilityService() {
             .setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE).addAction(Notification.Action.Builder(null,"Stop assistance",stop).build()).build())
     }
     fun stopSession() {
-        active=false; finishingTask=false; awaitingLaunch=false; taskCheckpoint=""; conversation.clear(); handler.removeCallbacksAndMessages(null)
+        active=false; finishingTask=false; awaitingLaunch=false; overviewPending=false; nextAction=""; taskCheckpoint=""; conversation.clear(); handler.removeCallbacksAndMessages(null)
         requestVersion++; ai?.cancel(); ai=null; busy=false; allowedApps.clear(); voiceScreen=null; voiceVisible=false
         demoAi=false; continuous=false; privateApps.clear(); userGoal=""; taskActive=false; taskHistory.clear(); confirmedFieldKeys.clear(); fieldKeys.clear(); lastWritingKey=null; guidedScreen=null; removeHighlight()
         VoiceActivity.current?.endSession()
@@ -312,6 +337,21 @@ class AmelivoService : AccessibilityService() {
         if(!muted && voiceReady) { tts?.setSpeechRate(speed); tts?.speak(message,TextToSpeech.QUEUE_FLUSH,null,if(finishingTask) "finished" else "guide") }
         refreshOverlay()
     }
+    private fun checkProgress() {
+        var current=readScreen()
+        if(!current.safe) { say(Guide.next(current)); return }
+        if(nextAction!="retry") {
+            lastWritingKey?.let { confirmedFieldKeys.add(it) }
+            when {
+                lastWritingKey!=null -> taskHistory.add("You: I completed writing in $lastWritingLabel.")
+                guidedScreen==current && targetLabel.isNotBlank() -> taskHistory.add("You: I tried the last instruction but the screen is unchanged. Check the result or guide another safe route.")
+                targetLabel.isNotBlank() -> taskHistory.add("You: I completed the last instruction. Please give the next step.")
+            }
+            while(taskHistory.size>6) taskHistory.removeAt(0)
+            current=readScreen()
+        }
+        if(current.safe) sendQuestion(current,userGoal,verifyResult=true) else say(Guide.next(current))
+    }
     fun refreshOverlay() {
         if(!active) return
         overlay?.let { wm.removeView(it) }; overlay=null
@@ -320,7 +360,7 @@ class AmelivoService : AccessibilityService() {
         val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; background=Ui.bg(Ui.cream,Ui.dp(context,24).toFloat()); elevation=Ui.dp(this@AmelivoService,8).toFloat(); setPadding(Ui.dp(context,8),Ui.dp(context,6),Ui.dp(context,8),Ui.dp(context,8)) }
         val dimensions=overlaySpace()
         overlayHeight=dimensions.second
-        val lp=WindowManager.LayoutParams(if(panel) (dimensions.first-Ui.dp(this,16)).coerceAtMost(Ui.dp(this,if(compact) 300 else 500)) else Ui.dp(this,206), -2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=this@AmelivoService.x; y=this@AmelivoService.y }
+        val lp=WindowManager.LayoutParams(if(panel) (dimensions.first-Ui.dp(this,16)).coerceAtMost(Ui.dp(this,if(compact) 280 else 370)) else Ui.dp(this,206), -2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=this@AmelivoService.x; y=this@AmelivoService.y }
         val avatar=Ui.button(this,if(quietHint) "Amelivo · Need a hand?" else if(panel) "Amelivo · Hide help" else "Amelivo · Tap for help",true) { panel=!panel; more=false; quietHint=false; refreshOverlay() }
         avatar.minHeight=Ui.dp(this,44); avatar.textSize=16f*Ui.scale(this); avatar.setPadding(Ui.dp(this,8),0,Ui.dp(this,8),0)
         if(!panel) avatar.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_milo,0,0,0)
@@ -340,41 +380,46 @@ class AmelivoService : AccessibilityService() {
             greeting.addView(avatar,LinearLayout.LayoutParams(0,Ui.dp(this,44),1f)); box.addView(greeting)
         } else box.addView(avatar)
         if(panel) {
-            val caption=if(busy) "Thinking with you…" else if(answerSource.isNotBlank()) answerSource else if(screen.key=="permission") "Your permission comes first" else "One step at a time"
+            val caption=when {
+                finishingTask -> "Task complete"
+                busy || overviewPending -> "Checking…"
+                screen.key=="paused" -> "Screen is private"
+                screen.key=="permission" -> "Permission needed"
+                awaitingLaunch || nextAction=="clarify" -> "A question for you"
+                nextAction=="retry" -> "Couldn’t check the screen"
+                taskActive -> "Next step"
+                else -> "How can I help?"
+            }
             if(!compact) box.addView(Ui.text(this,caption,13f,true).apply { setPadding(Ui.dp(context,8),0,0,0) })
             val message=ScrollView(this).apply { addView(Ui.text(this@AmelivoService,last,if(compact) 17f else 19f,true).apply { setPadding(Ui.dp(context,8),0,Ui.dp(context,8),0) }) }
             box.addView(message,LinearLayout.LayoutParams(-1,Ui.dp(this,if(compact) 64 else if(more) 80 else 72)))
             val actions=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
-            fun quick(label:String,run:()->Unit) { actions.addView(Ui.button(this,label,false,run).apply { textSize=16f*Ui.scale(context); minHeight=Ui.dp(context,48); setPadding(4,4,4,4) },LinearLayout.LayoutParams(0,Ui.dp(this,48),1f).apply { marginEnd=Ui.dp(this@AmelivoService,4) }) }
-            if(screen.key=="permission") quick("Allow this app") { consentApp() }
-            else quick(if(taskActive) "I did it" else if(screen.isBookingDemo && !demoAi) "Guide me" else "Next step") {
-                screen=readScreen()
-                when { taskActive -> { if(!busy) {
-                    lastWritingKey?.let { confirmedFieldKeys.add(it) }
-                    taskHistory.add(if(lastWritingKey!=null) "You: I completed writing in $lastWritingLabel." else if(guidedScreen?.let { sameContent(it,screen) }==true && targetLabel.isNotBlank()) "You: I tried the last instruction but the screen is unchanged. Check the result or guide another safe route; do not repeat blindly." else "You: I completed the last instruction. Please give the next step.")
-                    while(taskHistory.size>6) taskHistory.removeAt(0)
-                    screen=readScreen(); guidedScreen=screen
-                    if(screen.safe) sendQuestion(screen,userGoal,verifyResult=true) else say(Guide.next(screen))
-                } }; screen.isBookingDemo && !demoAi -> consentDemoAi(); screen.isBookingDemo -> sendQuestion(screen,demoQuestion(),true); screen.key=="external" -> if(userGoal.isNotBlank()) review(userGoal+" What is the next step on this screen?") else compose(); else -> say(Guide.next(screen)) }
+            fun quick(label:String,primary:Boolean=false,run:()->Unit) { actions.addView(Ui.button(this,label,primary,run).apply { textSize=16f*Ui.scale(context); minHeight=Ui.dp(context,48); setPadding(4,4,4,4); if(label=="Stop") contentDescription="Stop assistance" },LinearLayout.LayoutParams(0,-2,if(primary) 2f else 1f).apply { marginEnd=Ui.dp(this@AmelivoService,4) }) }
+            when {
+                finishingTask || busy || overviewPending -> Unit
+                screen.key=="permission" -> quick("Allow this app",true) { consentApp() }
+                screen.key=="paused" -> Unit
+                awaitingLaunch || nextAction=="clarify" -> quick("Reply",true) { compose() }
+                taskActive -> quick(when(nextAction) { "retry" -> "Try again"; "scroll", "gesture" -> "Check screen"; else -> "I did it" },true) { checkProgress() }
+                screen.isBookingDemo -> quick(if(demoAi) "Next step" else "Guide me",true) {
+                    screen=readScreen(); if(screen.isBookingDemo) { if(demoAi) sendQuestion(screen,demoQuestion(),true) else consentDemoAi() }
+                }
+                else -> quick("Ask for help",true) { if(userGoal.isNotBlank()) review(userGoal) else compose() }
             }
-            if(compact) {
-                quick("Bigger") { compact=false; refreshOverlay() }
-                quick("Stop") { stopSession() }
-            } else {
-                quick("Speak") { screen=readScreen(); if(screen.safe) beginVoice() else if(screen.key=="permission") consentApp() else say(Guide.next(screen)) }
-                quick("Smaller") { compact=true; more=false; refreshOverlay() }
-                quick(if(more) "Less" else "More") { more=!more; refreshOverlay() }
-            }
+            quick(if(more) "Less" else "More") { more=!more; refreshOverlay() }
+            quick("Stop") { stopSession() }
             box.addView(actions)
         }
         val stop=Ui.button(this,"Stop assistance") { stopSession() }.apply { minHeight=Ui.dp(context,44); textSize=16f*Ui.scale(context); setPadding(4,2,4,2) }
-        if(!panel) box.addView(Ui.text(this,if(screen.key=="paused") "Private screen protected" else "I’m here with you",13f,true))
-        if(!panel || !compact) box.addView(stop)
+        if(!panel && screen.key=="paused") box.addView(Ui.text(this,"Private screen protected",13f,true))
+        if(!panel) box.addView(stop)
         if(panel && more) {
             // Put the stop control outside the scroll area so it is always available.
             val scroll=ScrollView(this)
             val body=Ui.column(this)
-            body.copy("Drag my name or face to move the card. Smaller keeps the recommendation visible with more room for your app.",16f)
+            body.action("Speak") { screen=readScreen(); if(screen.safe) beginVoice() else if(screen.key=="permission") consentApp() else say(Guide.next(screen)) }
+            body.action(if(compact) "Bigger" else "Smaller") { compact=!compact; more=false; refreshOverlay() }
+            body.copy("Drag the Amelivo header to move this card.",16f)
             if(taskActive) {
                 body.copy("Our goal: $userGoal",16f)
                 body.action("Finish this guidance") { requestVersion++; ai?.cancel(); busy=false; taskActive=false; overviewPending=false; say("I’m here if you need something else.") }
@@ -394,7 +439,6 @@ class AmelivoService : AccessibilityService() {
             if(screen.key=="external") body.copy("AI help • ${AiConfig.destination(this)}. AI can make mistakes.",14f)
             if(busy) body.action("Cancel question") { requestVersion++; ai?.cancel(); busy=false; say("Question cancelled.") }
             body.action("Ask a question") { screen=readScreen(); if(screen.safe) compose() else if(screen.key=="permission") consentApp() else say(Guide.next(screen)) }
-            body.action("Ask by voice") { screen=readScreen(); if(screen.safe) beginVoice() else if(screen.key=="permission") consentApp() else say(Guide.next(screen)) }
             if(!voiceReady) body.copy("Voice unavailable. Guidance is shown here. Install an English offline voice in Android text-to-speech settings.",14f)
             body.action("Help me with this screen",true) {
                 screen=readScreen()
@@ -406,7 +450,6 @@ class AmelivoService : AccessibilityService() {
                 else showChoice("Which visible control?",choices) { label -> screen=readScreen(); if(screen.key=="external") review("What happens if I tap ‘$label’?") else say(Guide.explain(screen,label)) }
             }
             body.action("I don’t understand") { simplerExplanation() }
-            body.action("Try another explanation") { simplerExplanation() }
             body.action("Go back") { screen=readScreen(); say(if(!screen.safe) Guide.next(screen) else if("Go back" in screen.labels) "Hide my help card, then tap ‘Go back’ in the app." else "Hide my help card, then use Android’s Back button if you want to leave this screen.") }
             body.action("Ask a person") { say("You can ask someone you trust to sit with you. Amelivo will not contact anyone. Tap Stop assistance if you want to stop sharing.") }
             body.action(if(muted) "Unmute" else "Mute") { muted=!muted; if(muted) tts?.stop(); refreshOverlay() }
@@ -509,34 +552,51 @@ class AmelivoService : AccessibilityService() {
         val snapshot=readScreen(); screen=snapshot
         if(!snapshot.isBookingDemo && ScreenPolicy.sensitive(listOf(question))) { say(Guide.PAUSED); return }
         val contextQuestion=question
-        val disclosure=(if(AiConfig.provider(this)=="openai") "OpenAI may retain requests under its data policy. " else "The AI runs on your computer. ")+"Your recent conversation is included to remember what you mean. Amelivo keeps it only until assistance stops. Starting a guided task also sends supported installed app names so AI can suggest which to open. "
+        val disclosure=(if(AiConfig.provider(this)=="ollama") "The AI runs on your computer. " else "The remote AI provider may retain requests under its data policy. ")+"Your recent conversation is included to remember what you mean. Amelivo keeps it only until assistance stops. Starting a guided task also sends supported installed app names so AI can suggest which to open. "
         overlayDialog(AlertDialog.Builder(this).setTitle("Send this question to AI?")
             .setMessage("To: ${AiConfig.destination(this)}\n\n$disclosure No screenshot or audio is sent by Amelivo.\n\nRequest: $contextQuestion\n\nScreen labels:\n${snapshot.labels.joinToString(" · ")}\n\nStart guided task shares visible labels and recent guidance automatically after screen changes, until you confirm completion or stop. Private values remain excluded. AI can make mistakes. You make every tap.")
-            .setPositiveButton(if(taskActive) "Send question" else "Start guided task") { d,_ -> d.dismiss(); handler.postDelayed({ if(active) { conversation.user(question); val current=readScreen(); if(!taskActive) startTask(question) else if(awaitingLaunch) startTask((userGoal+" "+question).take(500)) else if(current.safe) { guidedScreen=current; sendQuestion(current,contextQuestion) } else say(Guide.next(current)) } },400) }
+            .setPositiveButton(if(taskActive) "Send question" else "Start guided task") { d,_ -> d.dismiss(); handler.postDelayed({ if(active) { conversation.user(question); val current=readScreen(); if(!taskActive) startTask(question) else if(awaitingLaunch) startTask((userGoal+" "+question).take(500)) else if(current.safe) sendQuestion(current,contextQuestion) else say(Guide.next(current)) } },400) }
             .apply { if(taskActive) setNeutralButton("New task") { d,_ -> d.dismiss(); handler.postDelayed({ if(active) startTask(question) },400) } }
             .setNegativeButton("Cancel",null))
     }
     private fun sendQuestion(snapshot:Guide.Screen,question:String,demo:Boolean=false,verifyResult:Boolean=false,retryAttempt:Int=0) {
-        if(!sameContent(readScreen(),snapshot)) { say("The screen changed. Please ask again so I use the current screen."); return }
+        if(!sameContent(readScreen(),snapshot)) {
+            busy=false
+            if(taskActive) { guidedScreen=null; say("Checking the new screen…") }
+            else say("The screen changed. Ask again to use the current screen.")
+            return
+        }
         screen=snapshot
         val client=ai ?: return
-        client.cancel(); val version=++requestVersion; busy=true; answerSource=""; last=if(demo) Guide.next(snapshot) else "Let me look at this screen with you…"; refreshOverlay()
+        if(taskActive) guidedScreen=snapshot
+        client.cancel(); val version=++requestVersion; busy=true; nextAction=""; answerSource=""; last=if(demo) Guide.next(snapshot) else "Let me look at this screen with you…"; refreshOverlay()
         val history=taskHistory.toList(); val isTask=taskActive; val checkpoint=taskCheckpoint
         val dialogue=conversation.dialogue(); val requests=conversation.userRequests(); val goal=userGoal
         executor.execute {
-            val answer=try { client.call(snapshot,question,history,isTask,verifyResult,checkpoint,dialogue,requests,goal) } catch(_:Exception) { AiClient.Reply("I could not reach the AI. Check the Mac connection, or ask a person.") }
+            val answer=try { client.call(snapshot,question,history,isTask,verifyResult,checkpoint,dialogue,requests,goal) } catch(_:Exception) { AiClient.Reply("I couldn’t reach the AI. Check the connection on your computer, then try again.") }
             handler.post { if(active && version==requestVersion) { busy=false; val current=readScreen(); if(sameContent(current,snapshot) || answer.target.isNotBlank() && GuidanceContext.sameActions(current,snapshot) && answer.target in current.controls) {
                 if(answer.retry && retryAttempt<3) {
+                    busy=true
                     say(answer.text)
-                    handler.postDelayed({ if(active && version==requestVersion && sameContent(readScreen(),snapshot)) sendQuestion(snapshot,question,demo,verifyResult,retryAttempt+1) },6000L*(retryAttempt+1))
+                    handler.postDelayed({ if(active && version==requestVersion) {
+                        val latest=readScreen()
+                        if(sameContent(latest,snapshot) || GuidanceContext.sameActions(latest,snapshot)) sendQuestion(latest,question,demo,verifyResult,retryAttempt+1)
+                        else { busy=false; guidedScreen=null; refreshOverlay() }
+                    } },6000L*(retryAttempt+1))
                     return@post
                 }
                 targetLabel=answer.target
+                nextAction=when {
+                    answer.action.isNotBlank() -> answer.action
+                    answer.recovery -> "clarify"
+                    !answer.fromModel && !answer.visibleGuidance -> "retry"
+                    else -> ""
+                }
                 // During an explicitly started task, a newly verified step must
                 // be visible even if the previous card was hidden to make a tap.
-                if(isTask && (answer.fromModel || answer.visibleGuidance)) { panel=true; more=false; quietHint=false }
+                if(isTask && (answer.fromModel || answer.visibleGuidance || answer.recovery)) { panel=true; more=false; quietHint=false }
                 if(answer.fromModel && question!=goal) conversation.assistant(answer.text)
-                lastWritingKey=if(answer.target in snapshot.fields && Regex("(?i)\\b(write|type|enter)\\b").containsMatchIn(answer.text)) fieldKeys[answer.target] else null
+                lastWritingKey=if(answer.target in snapshot.fields && (answer.action=="write" || answer.action.isEmpty() && Regex("(?i)\\b(write|type|enter)\\b").containsMatchIn(answer.text))) fieldKeys[answer.target] else null
                 lastWritingLabel=answer.target
                 if(taskActive && answer.fromModel) {
                     if(answer.progress.isNotBlank() && answer.evidence.isNotEmpty()) taskCheckpoint=answer.progress
@@ -550,7 +610,8 @@ class AmelivoService : AccessibilityService() {
                     handler.postDelayed({ if(active && finishingTask) stopSession() },if(voiceReady && !muted) 30000 else 10000)
                     return@post
                 }
-                if(demo && !answer.fromModel) { targetLabel=Guide.target(snapshot).orEmpty(); say(Guide.next(snapshot)) } else say(answer.text)
+                if(demo && !answer.fromModel) { targetLabel=Guide.target(snapshot).orEmpty(); say(Guide.next(snapshot)) }
+                else say(if(answer.retry) "The AI is still busy. Try again when you’re ready." else answer.text)
             } else say("The screen changed. Please ask again on the current screen.") } }
         }
     }
@@ -562,7 +623,7 @@ class AmelivoService : AccessibilityService() {
         val original=voiceScreen; voiceScreen=null; voiceVisible=false
         handler.postDelayed({ if(active) { screen=readScreen(); refreshOverlay(); if(question!=null && original!=null && sameContent(original,screen)) review(question) else if(question!=null) say("The screen changed while you spoke. Please ask again on the screen you want help with.") } },500)
     }
-    private fun sameContent(a:Guide.Screen,b:Guide.Screen)=a.app==b.app && a.key==b.key && a.safe==b.safe && a.labels==b.labels
+    private fun sameContent(a:Guide.Screen,b:Guide.Screen)=a==b
 }
 
 class StopReceiver:BroadcastReceiver() { override fun onReceive(context:Context,intent:Intent) { AmelivoService.instance?.stopSession() } }
