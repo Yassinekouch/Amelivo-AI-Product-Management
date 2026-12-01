@@ -84,7 +84,7 @@ class PurposeInstrumentation:Instrumentation() {
             SystemClock.sleep(1800)
         }
         tap("Tell me your goal")
-        enter(text,Guide.PACKAGE); tap("Review question"); tap("Start guided task")
+        enter(text,Guide.PACKAGE); tap("Continue"); tap("Start guided task")
         await(100000) { has("Here’s the idea") }; screenshot("overview"); SystemClock.sleep(if(record) 3500 else 0); tap("Let’s begin")
         check(value("userGoal")==text,"Original goal remembered after the overview")
     }
@@ -155,7 +155,7 @@ class PurposeInstrumentation:Instrumentation() {
         check(!AmelivoService.instance!!.active,"Reading stays off before the pinned button is tapped")
         tapPinned()
         await(8000) { AmelivoService.instance?.active==true }
-        check(has("Review question") && value("voiceVisible")==false,"Pinned button started assistance and opened goal entry over Settings, without opening MainActivity")
+        check(has("Continue") && value("voiceVisible")==false,"Pinned button started assistance and opened goal entry over Settings, without opening MainActivity")
         tap("Cancel")
         AmelivoService.instance!!.setGoal("Help me make the screen easier to read.")
         tap("Amelivo · Hide help")
@@ -165,7 +165,7 @@ class PurposeInstrumentation:Instrumentation() {
         tap("Stop assistance")
         tapPinned()
         await(8000) { AmelivoService.instance?.active==true }
-        check(has("Review question") && !has("Agree and start"),"Pinned restart needed no app entry or repeated sharing agreement")
+        check(has("Continue") && !has("Agree and start"),"Pinned restart needed no app entry or repeated sharing agreement")
         tap("Cancel")
     }
     private fun tapPinned() {

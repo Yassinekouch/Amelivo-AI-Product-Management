@@ -12,8 +12,7 @@ import android.view.*
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.*
-import org.milo.prototype.Ui.action
-import org.milo.prototype.Ui.copy
+import android.graphics.Color
 import java.util.Locale
 
 class AmelivoService : AccessibilityService() {
@@ -53,7 +52,7 @@ class AmelivoService : AccessibilityService() {
     private var lastWritingKey:String?=null
     private var lastWritingLabel=""
     fun setGoal(goal:String) { requestVersion++; ai?.cancel(); busy=false; answerSource=""; nextAction=""; targetLabel=""; userGoal=goal.take(300); taskCheckpoint=""; taskHistory.clear(); confirmedFieldKeys.clear(); lastWritingKey=null; taskActive=false; finishingTask=false; overviewPending=false; awaitingLaunch=false; guidedScreen=null }
-    fun askTask() { compose() }
+    fun askTask() { compose(newTask=true) }
     private fun startTask(goal:String) {
         setGoal(goal); taskActive=true; panel=true; more=false
         conversation.user(userGoal)
@@ -77,16 +76,20 @@ class AmelivoService : AccessibilityService() {
                 if(plan?.clarification?.isNotBlank()==true) { overviewPending=false; awaitingLaunch=true; conversation.assistant(plan.clarification); say(plan.clarification); return@post }
                 val destination=when(plan?.website) { "sbb" -> "SBB website"; "swiss" -> "SWISS website"; "search" -> "Google Search: ${plan.result}"; else -> apps[plan?.app] }
                 say(reply.text)
-                overlayDialog(AlertDialog.Builder(this).setTitle("Here’s the idea").setMessage(reply.text+"\n\nI’ll remember: $goal. "+(if(destination!=null) "I’ll open $destination, then guide you on its screen." else "Open your app, and I’ll help with each screen."))
-                    .setPositiveButton("Let’s begin") { _,_ ->
+                val sheet=Ui.sheet(this,"Here’s the idea",null,true)
+                    .content(Ui.text(this,reply.text,19f))
+                    .content(Ui.chip(this,"I’ll remember: $goal",Ui.sunSoft,Ui.ink).apply { layoutParams=LinearLayout.LayoutParams(-2,-2).apply { topMargin=Ui.dp(this@AmelivoService,8) } })
+                    .content(Ui.mutedText(this,if(destination!=null) "I’ll open $destination, then guide you on its screen." else "Open your app, and I’ll help with each screen.").apply { setPadding(0,Ui.dp(context,12),0,0) })
+                    .action("Let’s begin",Ui.Style.PRIMARY) {
                         overviewPending=false
                         val url=when(plan?.website) { "sbb" -> "https://www.sbb.ch/en/"; "swiss" -> "https://www.swiss.com/ch/en/homepage"; "search" -> "https://www.google.com/search?q="+java.net.URLEncoder.encode(plan.result,"UTF-8"); else -> null }
                         val intent=if(url!=null) Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)) else plan?.app?.takeIf { it in apps }?.let { packageManager.getLaunchIntentForPackage(it) }
                         if(intent!=null) try { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); say("I’ve opened ${destination ?: "your app"}. Let’s look at the next step.") } catch(_:Exception) { say("I couldn’t open it. Please open the app, and I’ll guide you there.") }
                         changedAt=SystemClock.elapsedRealtime(); guidedScreen=null
                     }
-                    .setNegativeButton("Cancel") { _,_ -> cancelTaskStart() }
-                    .setOnCancelListener { cancelTaskStart() })
+                    .footer("Cancel" to { cancelTaskStart() })
+                    .onCancel { cancelTaskStart() }
+                overlayDialog(sheet)
             } }
         }
     }
@@ -106,7 +109,7 @@ class AmelivoService : AccessibilityService() {
     private var changedAt=0L
     private var offered=false
     private var quietHint=false
-    private var choiceDialog:AlertDialog?=null
+    private var choiceDialog:Dialog?=null
     private val allowedApps=mutableSetOf<String>()
     private val privateApps=mutableSetOf<String>()
     private var continuous=false
@@ -171,10 +174,9 @@ class AmelivoService : AccessibilityService() {
         }
         if(!getSharedPreferences("preferences",0).getBoolean("sharing_explained",false)) {
             if(choiceDialog?.isShowing==true) return
-            overlayDialog(AlertDialog.Builder(this).setTitle("Let Amelivo help here?")
-                .setMessage("Amelivo can read visible words and buttons while you use apps. Editable and password values are left out. AI help uses "+AiConfig.destination(this)+". You make every tap. Stop assistance ends reading; the pinned button stays ready.")
-                .setPositiveButton("Agree and start") { _,_ -> getSharedPreferences("preferences",0).edit().putBoolean("sharing_explained",true).apply(); startPinnedSession() }
-                .setNegativeButton("Not now",null))
+            overlayDialog(Ui.sheet(this,"Let Amelivo help here?","Amelivo can read visible words and buttons while you use apps. Editable and password values are left out. AI help uses "+AiConfig.destination(this)+". You make every tap. Stop assistance ends reading; the pinned button stays ready.",true)
+                .action("Agree and start",Ui.Style.PRIMARY) { getSharedPreferences("preferences",0).edit().putBoolean("sharing_explained",true).apply(); startPinnedSession() }
+                .footer("Not now" to {}))
         } else startPinnedSession()
     }
     private fun startPinnedSession() {
@@ -357,29 +359,40 @@ class AmelivoService : AccessibilityService() {
         overlay?.let { wm.removeView(it) }; overlay=null
         removeHighlight()
         if(voiceVisible) return
-        val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; background=Ui.bg(Ui.cream,Ui.dp(context,24).toFloat()); elevation=Ui.dp(this@AmelivoService,8).toFloat(); setPadding(Ui.dp(context,8),Ui.dp(context,6),Ui.dp(context,8),Ui.dp(context,8)) }
+        val c=this
+        val box=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; background=Ui.outlined(context,Color.WHITE,28); elevation=Ui.dp(c,10).toFloat()
+            setPadding(Ui.dp(c,14),Ui.dp(c,12),Ui.dp(c,14),Ui.dp(c,14))
+        }
         val dimensions=overlaySpace()
         overlayHeight=dimensions.second
-        val lp=WindowManager.LayoutParams(if(panel) (dimensions.first-Ui.dp(this,16)).coerceAtMost(Ui.dp(this,if(compact) 280 else 370)) else Ui.dp(this,206), -2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=this@AmelivoService.x; y=this@AmelivoService.y }
-        val avatar=Ui.button(this,if(quietHint) "Amelivo · Need a hand?" else if(panel) "Amelivo · Hide help" else "Amelivo · Tap for help",true) { panel=!panel; more=false; quietHint=false; refreshOverlay() }
-        avatar.minHeight=Ui.dp(this,44); avatar.textSize=16f*Ui.scale(this); avatar.setPadding(Ui.dp(this,8),0,Ui.dp(this,8),0)
-        if(!panel) avatar.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_milo,0,0,0)
+        val lp=WindowManager.LayoutParams(if(panel) (dimensions.first-Ui.dp(this,16)).coerceAtMost(Ui.dp(this,if(compact) 300 else 380)) else -2, -2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=this@AmelivoService.x; y=this@AmelivoService.y }
+        val avatar=Ui.textButton(this,if(panel) "Amelivo" else if(quietHint) "Need help?" else "Show help") { panel=!panel; more=false; quietHint=false; refreshOverlay() }
+        avatar.contentDescription=if(panel) "Amelivo help, drag to move" else "Show help"
+        avatar.minHeight=Ui.dp(this,48); avatar.gravity=Gravity.CENTER_VERTICAL or Gravity.START
+        avatar.textSize=(if(panel) 19f else 18f)*Ui.scale(this); avatar.typeface=Ui.medium
+        avatar.setPadding(Ui.dp(this,8),0,Ui.dp(this,12),0); avatar.setTextColor(Ui.ink)
         var downX=0f; var downY=0f; var startX=0; var startY=0; var dragged=false
         val drag=android.view.View.OnTouchListener { view,event ->
             when(event.action) {
-                MotionEvent.ACTION_DOWN -> { downX=event.rawX; downY=event.rawY; startX=lp.x; startY=lp.y; dragged=false; true }
-                MotionEvent.ACTION_MOVE -> { val dx=(event.rawX-downX).toInt(); val dy=(event.rawY-downY).toInt(); if(kotlin.math.abs(dx)+kotlin.math.abs(dy)>Ui.dp(this,8)) dragged=true; if(dragged) { moved=true; lp.x=(startX+dx).coerceIn(0,(dimensions.first-box.width).coerceAtLeast(0)); lp.y=(startY+dy).coerceIn(0,(dimensions.second-box.height).coerceAtLeast(0)); x=lp.x; y=lp.y; wm.updateViewLayout(box,lp) }; true }
-                MotionEvent.ACTION_UP -> { if(!dragged) view.performClick(); true }
+                MotionEvent.ACTION_DOWN -> { downX=event.rawX; downY=event.rawY; startX=lp.x; startY=lp.y; dragged=false; view.isPressed=true; true }
+                MotionEvent.ACTION_MOVE -> { val dx=(event.rawX-downX).toInt(); val dy=(event.rawY-downY).toInt(); if(kotlin.math.abs(dx)+kotlin.math.abs(dy)>Ui.dp(this,8)) { dragged=true; view.isPressed=false }; if(dragged) { moved=true; lp.x=(startX+dx).coerceIn(0,(dimensions.first-box.width).coerceAtLeast(0)); lp.y=(startY+dy).coerceIn(0,(dimensions.second-box.height).coerceAtLeast(0)); x=lp.x; y=lp.y; wm.updateViewLayout(box,lp) }; true }
+                MotionEvent.ACTION_UP -> { view.isPressed=false; if(!dragged) view.performClick(); true }
+                MotionEvent.ACTION_CANCEL -> { view.isPressed=false; true }
                 else -> false
             }
         }
         avatar.setOnTouchListener(drag)
-        if(panel) {
-            val greeting=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
-            greeting.addView(CompanionView(this,busy).apply { setOnTouchListener(drag); setOnClickListener { panel=false; more=false; refreshOverlay() } },LinearLayout.LayoutParams(Ui.dp(this,if(compact) 44 else 52),Ui.dp(this,if(compact) 44 else 52)))
-            greeting.addView(avatar,LinearLayout.LayoutParams(0,Ui.dp(this,44),1f)); box.addView(greeting)
-        } else box.addView(avatar)
-        if(panel) {
+        val companion=CompanionView(this,busy).apply { setOnTouchListener(drag); setOnClickListener { panel=!panel; more=false; quietHint=false; refreshOverlay() }; background=Ui.circle(Ui.sunSoft) }
+        val head=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        head.addView(companion,LinearLayout.LayoutParams(Ui.dp(this,if(panel) 48 else 44),Ui.dp(this,if(panel) 48 else 44)))
+        if(!panel) {
+            head.addView(avatar,LinearLayout.LayoutParams(-2,Ui.dp(this,48)).apply { marginStart=Ui.dp(c,4) })
+            box.addView(head)
+            if(screen.key=="paused") box.addView(Ui.chip(this,"Private screen protected",Ui.peach,Ui.stopInk),LinearLayout.LayoutParams(-2,-2).apply { topMargin=Ui.dp(c,6) })
+            box.addView(Ui.styled(this,"Stop assistance",Ui.Style.DANGER) { stopSession() }.apply { textSize=16f*Ui.scale(context); minHeight=Ui.dp(context,48); setPadding(Ui.dp(context,14),Ui.dp(context,6),Ui.dp(context,14),Ui.dp(context,6)) },
+                LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(c,8) })
+        } else {
             val caption=when {
                 finishingTask -> "Task complete"
                 busy || overviewPending -> "Checking…"
@@ -390,42 +403,55 @@ class AmelivoService : AccessibilityService() {
                 taskActive -> "Next step"
                 else -> "How can I help?"
             }
-            if(!compact) box.addView(Ui.text(this,caption,13f,true).apply { setPadding(Ui.dp(context,8),0,0,0) })
-            val message=ScrollView(this).apply { addView(Ui.text(this@AmelivoService,last,if(compact) 17f else 19f,true).apply { setPadding(Ui.dp(context,8),0,Ui.dp(context,8),0) }) }
-            box.addView(message,LinearLayout.LayoutParams(-1,Ui.dp(this,if(compact) 64 else if(more) 80 else 72)))
-            val actions=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
-            fun quick(label:String,primary:Boolean=false,run:()->Unit) { actions.addView(Ui.button(this,label,primary,run).apply { textSize=16f*Ui.scale(context); minHeight=Ui.dp(context,48); setPadding(4,4,4,4); if(label=="Stop") contentDescription="Stop assistance" },LinearLayout.LayoutParams(0,-2,if(primary) 2f else 1f).apply { marginEnd=Ui.dp(this@AmelivoService,4) }) }
+            val (capFill,capInk)=when(caption) {
+                "Task complete" -> Ui.successSoft to Ui.success
+                "Checking…", "A question for you" -> Ui.sunSoft to Color.rgb(138,90,0)
+                "Screen is private", "Couldn’t check the screen", "Permission needed" -> Ui.peach to Ui.stopInk
+                else -> Ui.pale to Ui.green
+            }
+            val names=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+            names.addView(avatar,LinearLayout.LayoutParams(-2,Ui.dp(c,if(compact) 48 else 34)))
+            if(!compact) names.addView(Ui.chip(this,caption,capFill,capInk).apply { textSize=13f*Ui.scale(context) },LinearLayout.LayoutParams(-2,-2).apply { marginStart=Ui.dp(c,8); bottomMargin=Ui.dp(c,2) })
+            head.addView(names,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=Ui.dp(c,6) })
+            head.addView(Ui.styled(this,"Hide",Ui.Style.SECONDARY) { panel=false; more=false; refreshOverlay() }.apply {
+                contentDescription="Hide help"; textSize=16f*Ui.scale(context); minHeight=Ui.dp(context,48); setPadding(Ui.dp(context,16),Ui.dp(context,4),Ui.dp(context,16),Ui.dp(context,4))
+                layoutParams=LinearLayout.LayoutParams(-2,-2)
+            })
+            box.addView(head)
+            // The guidance itself, in a warm speech bubble.
+            val bubble=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; background=Ui.bg(Ui.cream,Ui.dp(c,20).toFloat()); setPadding(Ui.dp(c,14),Ui.dp(c,8),Ui.dp(c,14),Ui.dp(c,8)) }
+            val message=ScrollView(this).apply { isVerticalScrollBarEnabled=true; addView(Ui.text(this@AmelivoService,last,if(compact) 18f else 20f).apply { setPadding(0,Ui.dp(context,2),0,Ui.dp(context,2)) }) }
+            bubble.addView(message,LinearLayout.LayoutParams(-1,Ui.dp(this,((if(compact) 64 else 96)*Ui.scale(this)).toInt().coerceAtMost(160))))
+            box.addView(bubble,LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(c,10) })
+            if(answerSource.isNotBlank() && !compact) box.addView(Ui.chip(this,answerSource,Color.TRANSPARENT,Ui.muted,if(answerSource.startsWith("AI")) Ui.amber else Ui.green).apply { textSize=13f*Ui.scale(context); setPadding(Ui.dp(context,4),Ui.dp(context,6),0,0) })
+            fun main(label:String,run:()->Unit) { box.addView(Ui.button(this,label,true,run).apply { minHeight=Ui.dp(context,if(compact) 54 else 60) }) }
             when {
                 finishingTask || busy || overviewPending -> Unit
-                screen.key=="permission" -> quick("Allow this app",true) { consentApp() }
+                screen.key=="permission" -> main("Allow this app") { consentApp() }
                 screen.key=="paused" -> Unit
-                awaitingLaunch || nextAction=="clarify" -> quick("Reply",true) { compose() }
-                taskActive -> quick(when(nextAction) { "retry" -> "Try again"; "scroll", "gesture" -> "Check screen"; else -> "I did it" },true) { checkProgress() }
-                screen.isBookingDemo -> quick(if(demoAi) "Next step" else "Guide me",true) {
+                awaitingLaunch || nextAction=="clarify" -> main("Reply") { compose() }
+                taskActive -> main(when(nextAction) { "retry" -> "Try again"; "scroll", "gesture" -> "Check screen"; else -> "I did it" }) { checkProgress() }
+                screen.isBookingDemo -> main(if(demoAi) "Next step" else "Guide me") {
                     screen=readScreen(); if(screen.isBookingDemo) { if(demoAi) sendQuestion(screen,demoQuestion(),true) else consentDemoAi() }
                 }
-                else -> quick("Ask for help",true) { if(userGoal.isNotBlank()) review(userGoal) else compose() }
+                else -> main("Ask for help") { if(userGoal.isNotBlank()) review(userGoal) else compose() }
             }
-            quick(if(more) "Less" else "More") { more=!more; refreshOverlay() }
-            quick("Stop") { stopSession() }
+            val actions=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+            fun quick(label:String,style:Ui.Style,run:()->Unit) {
+                val button=Ui.styled(this,label,style,run).apply { textSize=17f*Ui.scale(context); minHeight=Ui.dp(context,52); setPadding(Ui.dp(context,6),Ui.dp(context,4),Ui.dp(context,6),Ui.dp(context,4)); if(label=="Stop") contentDescription="Stop assistance" }
+                actions.addView(button,LinearLayout.LayoutParams(0,-2,1f).apply { topMargin=Ui.dp(this@AmelivoService,8); if(actions.childCount>0) marginStart=Ui.dp(this@AmelivoService,8) })
+            }
+            quick(if(more) "Less" else "More",Ui.Style.SECONDARY) { more=!more; refreshOverlay() }
+            quick("Stop",Ui.Style.DANGER) { stopSession() }
             box.addView(actions)
         }
-        val stop=Ui.button(this,"Stop assistance") { stopSession() }.apply { minHeight=Ui.dp(context,44); textSize=16f*Ui.scale(context); setPadding(4,2,4,2) }
-        if(!panel && screen.key=="paused") box.addView(Ui.text(this,"Private screen protected",13f,true))
-        if(!panel) box.addView(stop)
         if(panel && more) {
-            // Put the stop control outside the scroll area so it is always available.
-            val scroll=ScrollView(this)
-            val body=Ui.column(this)
-            body.action("Speak") { screen=readScreen(); if(screen.safe) beginVoice() else if(screen.key=="permission") consentApp() else say(Guide.next(screen)) }
-            body.action(if(compact) "Bigger" else "Smaller") { compact=!compact; more=false; refreshOverlay() }
-            body.copy("Drag the Amelivo header to move this card.",16f)
-            if(taskActive) {
-                body.copy("Our goal: $userGoal",16f)
-                body.action("Finish this guidance") { requestVersion++; ai?.cancel(); busy=false; taskActive=false; overviewPending=false; say("I’m here if you need something else.") }
-            }
-            body.action("Start a new task") { compose() }
-            body.action("That didn’t work · Try another way") {
+            val scroll=ScrollView(this).apply { isVerticalScrollBarEnabled=false }
+            val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+            fun option(label:String,action:()->Unit) { body.addView(Ui.row(this,label,null) { action() }.apply { minimumHeight=Ui.dp(context,60) }) }
+            option("Ask a question") { screen=readScreen(); if(screen.safe) compose() else if(screen.key=="permission") consentApp() else say(Guide.next(screen)) }
+            option("Speak") { screen=readScreen(); if(screen.safe) beginVoice() else if(screen.key=="permission") consentApp() else say(Guide.next(screen)) }
+            option("Try another way") {
                 screen=readScreen()
                 if(screen.safe) {
                     confirmedFieldKeys.clear()
@@ -434,33 +460,12 @@ class AmelivoService : AccessibilityService() {
                     sendQuestion(screen,(if(userGoal.isBlank()) "Help with this screen." else userGoal)+" The last path failed. Try another way; do not repeat the last suggestion.")
                 } else say(Guide.next(screen))
             }
-            body.action("Move help to the bottom") { moved=false; more=false; refreshOverlay() }
-            if(screen.key=="permission") body.action("Allow this app for this session",true) { consentApp() }
-            if(screen.key=="external") body.copy("AI help • ${AiConfig.destination(this)}. AI can make mistakes.",14f)
-            if(busy) body.action("Cancel question") { requestVersion++; ai?.cancel(); busy=false; say("Question cancelled.") }
-            body.action("Ask a question") { screen=readScreen(); if(screen.safe) compose() else if(screen.key=="permission") consentApp() else say(Guide.next(screen)) }
-            if(!voiceReady) body.copy("Voice unavailable. Guidance is shown here. Install an English offline voice in Android text-to-speech settings.",14f)
-            body.action("Help me with this screen",true) {
-                screen=readScreen()
-                if(screen.isBookingDemo) consentDemoAi() else if(screen.key=="external") { if(userGoal.isNotBlank()) review(userGoal+" What is the next step on this screen?") else compose() } else if(screen.key=="permission") consentApp() else say(Guide.next(screen))
-            }
-            body.action("What happens if I tap this?") {
-                screen=readScreen(); val choices=if(screen.key=="external") screen.controls.take(40) else Guide.explainable(screen)
-                if(!screen.safe || choices.isEmpty()) say(Guide.next(screen))
-                else showChoice("Which visible control?",choices) { label -> screen=readScreen(); if(screen.key=="external") review("What happens if I tap ‘$label’?") else say(Guide.explain(screen,label)) }
-            }
-            body.action("I don’t understand") { simplerExplanation() }
-            body.action("Go back") { screen=readScreen(); say(if(!screen.safe) Guide.next(screen) else if("Go back" in screen.labels) "Hide my help card, then tap ‘Go back’ in the app." else "Hide my help card, then use Android’s Back button if you want to leave this screen.") }
-            body.action("Ask a person") { say("You can ask someone you trust to sit with you. Amelivo will not contact anyone. Tap Stop assistance if you want to stop sharing.") }
-            body.action(if(muted) "Unmute" else "Mute") { muted=!muted; if(muted) tts?.stop(); refreshOverlay() }
-            body.action("Repeat") { screen=readScreen(); if(!screen.safe) say(Guide.next(screen)) else say(last) }
-            body.action("Speaking speed") { showChoice("Speaking speed",listOf("Slow","Regular","Faster")) { choice -> speed=when(choice) { "Slow" -> 0.7f; "Regular" -> 0.85f; else -> 1.05f }; tts?.setSpeechRate(speed); refreshOverlay() } }
-            body.copy("Voice speed: ${if(speed<0.8f) "Slow" else if(speed<1f) "Regular" else "Faster"}",15f)
-            body.copy("If you like, I can offer a quiet nudge after a pause. Take all the time you need.",15f)
-            body.action(if(proactive) "Turn quiet suggestions off" else "Allow quiet suggestions this session") { proactive=!proactive; changedAt=SystemClock.elapsedRealtime(); offered=false; quietHint=false; refreshOverlay() }
-            if(screen.app!=packageName && screen.app !in privateApps) body.action("Keep this app private") { privateApps.add(screen.app); allowedApps.remove(screen.app); requestVersion++; ai?.cancel(); screen=readScreen(); say("This app is private for the rest of this session. I’ll stay with you in your other apps.") }
+            option("Voice & display") { voiceOptions() }
+            option("More help") { helpOptions() }
+            if(busy) option("Cancel question") { requestVersion++; ai?.cancel(); busy=false; say("Question cancelled.") }
+            if(screen.app!=packageName && screen.app !in privateApps) option("Keep this app private") { privateApps.add(screen.app); allowedApps.remove(screen.app); requestVersion++; ai?.cancel(); screen=readScreen(); say("This app is private for the rest of this session.") }
             scroll.addView(body)
-            box.addView(scroll,LinearLayout.LayoutParams(-1,(resources.displayMetrics.heightPixels*0.24).toInt()))
+            box.addView(scroll,LinearLayout.LayoutParams(-1,(resources.displayMetrics.heightPixels*0.28).toInt()).apply { topMargin=Ui.dp(c,4) })
         }
         // Keep an expanded panel, including its stop button, inside the display.
         overlay=box; wm.addView(box,lp)
@@ -485,6 +490,39 @@ class AmelivoService : AccessibilityService() {
         }
         if(panel && !more && screen.safe && !busy) showHighlight()
     }
+    private fun voiceOptions() {
+        val size=if(compact) "Bigger" else "Smaller"
+        val sound=if(muted) "Unmute" else "Mute"
+        val nudges=if(proactive) "Turn suggestions off" else "Allow quiet suggestions"
+        showChoice("Voice & display",listOf(size,sound,"Repeat","Speaking speed","Move help to the bottom",nudges)) { choice ->
+            when(choice) {
+                size -> { compact=!compact; more=false; refreshOverlay() }
+                sound -> { muted=!muted; if(muted) tts?.stop(); refreshOverlay() }
+                "Repeat" -> { screen=readScreen(); say(if(screen.safe) last else Guide.next(screen)) }
+                "Speaking speed" -> showChoice("Speaking speed",listOf("Slow","Regular","Faster")) { selected -> speed=when(selected) { "Slow" -> 0.7f; "Regular" -> 0.85f; else -> 1.05f }; tts?.setSpeechRate(speed) }
+                "Move help to the bottom" -> { moved=false; more=false; refreshOverlay() }
+                nudges -> { proactive=!proactive; changedAt=SystemClock.elapsedRealtime(); offered=false; quietHint=false; refreshOverlay() }
+            }
+        }
+    }
+    private fun helpOptions() {
+        val choices=mutableListOf("Explain this step","Start a new task","Explain a button","Go back","Ask a person")
+        if(taskActive) choices.add("Finish this guidance")
+        showChoice("More help",choices) { choice ->
+            when(choice) {
+                "Explain this step" -> simplerExplanation()
+                "Start a new task" -> compose(newTask=true)
+                "Explain a button" -> {
+                    screen=readScreen(); val controls=if(screen.key=="external") screen.controls.take(40) else Guide.explainable(screen)
+                    if(!screen.safe || controls.isEmpty()) say(Guide.next(screen))
+                    else showChoice("Which button?",controls) { label -> screen=readScreen(); if(screen.key=="external") review("What happens if I tap ‘$label’?") else say(Guide.explain(screen,label)) }
+                }
+                "Go back" -> { screen=readScreen(); say(if(screen.safe) "Hide this card, then use Android’s Back gesture." else Guide.next(screen)) }
+                "Ask a person" -> say("Ask someone you trust to sit with you. You can stop sharing at any time.")
+                "Finish this guidance" -> { requestVersion++; ai?.cancel(); busy=false; taskActive=false; overviewPending=false; awaitingLaunch=false; say("What else would you like help with?") }
+            }
+        }
+    }
     private fun overlaySpace():Pair<Int,Int> {
         if(Build.VERSION.SDK_INT>=30) try {
             val metrics=wm.maximumWindowMetrics
@@ -495,69 +533,115 @@ class AmelivoService : AccessibilityService() {
         } catch(_:Exception) {}
         return resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
     }
-    private fun removeHighlight() { highlight?.let { try { wm.removeView(it) } catch(_:Exception) {} }; highlight=null }
+    private var pulse:android.animation.ObjectAnimator?=null
+    private fun removeHighlight() { pulse?.cancel(); pulse=null; highlight?.let { try { wm.removeView(it) } catch(_:Exception) {} }; highlight=null }
     private fun showHighlight() {
         val rect=targetBounds[targetLabel] ?: return
         if(rect.isEmpty || rect.width()<8 || rect.height()<8) return
+        val pad=Ui.dp(this,6)
         val outline=android.view.View(this).apply {
             importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            background=android.graphics.drawable.GradientDrawable().apply { setColor(android.graphics.Color.TRANSPARENT); cornerRadius=Ui.dp(this@AmelivoService,18).toFloat(); setStroke(Ui.dp(this@AmelivoService,3),android.graphics.Color.rgb(193,139,38)) }
+            background=android.graphics.drawable.GradientDrawable().apply { setColor(Color.argb(46,227,155,23)); cornerRadius=Ui.dp(this@AmelivoService,18).toFloat(); setStroke(Ui.dp(this@AmelivoService,4),Ui.amber) }
         }
-        val p=WindowManager.LayoutParams(rect.width()+8,rect.height()+8,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=rect.left-4; y=rect.top-4 }
+        val p=WindowManager.LayoutParams(rect.width()+pad*2,rect.height()+pad*2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=rect.left-pad; y=rect.top-pad }
         highlight=outline; wm.addView(outline,p)
+        // A slow breathing glow draws the eye without flashing.
+        if(Ui.motionAllowed(this)) pulse=android.animation.ObjectAnimator.ofFloat(outline,android.view.View.ALPHA,1f,0.45f).apply { duration=1100; repeatMode=android.animation.ValueAnimator.REVERSE; repeatCount=android.animation.ValueAnimator.INFINITE; start() }
     }
     private fun demoQuestion()="Help me finish this ${if(screen.key.contains(":flight:")) "flight" else "train"} booking. Give me one gentle next step for the current screen."
     private fun consentDemoAi() {
         if(!screen.isBookingDemo) return
         if(demoAi) { sendQuestion(screen,demoQuestion(),true); return }
-        overlayDialog(AlertDialog.Builder(this).setTitle("Would you like step-by-step help?")
-            .setMessage("Amelivo will send Daytrip’s visible journey details and button labels to ${AiConfig.destination(this)} after each step. I’ll give one short instruction while you make the taps.\n\nThis permission applies only to Daytrip, until you stop assistance. Other apps still ask before each question.")
-            .setPositiveButton("Start AI guidance") { d,_ -> d.dismiss(); demoAi=true; handler.postDelayed({ if(active) { screen=readScreen(); if(screen.isBookingDemo) sendQuestion(screen,demoQuestion(),true) } },400) }
-            .setNegativeButton("Use saved guidance") { _,_ -> say(Guide.next(screen)) }.setNeutralButton("Stop assistance") { _,_ -> stopSession() })
+        overlayDialog(Ui.sheet(this,"Would you like step-by-step help?","Amelivo will send Daytrip’s visible journey details and button labels to ${AiConfig.destination(this)} after each step. I’ll give one short instruction while you make the taps.\n\nThis permission applies only to Daytrip, until you stop assistance. Other apps still ask before each question.",true)
+            .action("Start AI guidance",Ui.Style.PRIMARY) { demoAi=true; handler.postDelayed({ if(active) { screen=readScreen(); if(screen.isBookingDemo) sendQuestion(screen,demoQuestion(),true) } },400) }
+            .action("Use saved guidance") { say(Guide.next(screen)) }
+            .footer("Stop assistance" to { stopSession() }))
     }
     private fun showChoice(title:String, choices:List<String>, selected:(String)->Unit) {
-        val dialog=AlertDialog.Builder(this).setTitle(title).setItems(choices.toTypedArray()) { dialogInterface,which ->
-            dialogInterface.dismiss()
-            // The dialog itself is no longer the active window before checking the task.
-            handler.postDelayed({ if(active) selected(choices[which]) },350)
-        }.setNegativeButton("Cancel",null).setNeutralButton("Stop assistance") { _,_ -> stopSession() }.create()
-        choiceDialog?.dismiss(); choiceDialog=dialog
-        dialog.window?.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
-        dialog.show()
+        val sheet=Ui.sheet(this,title,null,true)
+        choices.forEach { choice ->
+            sheet.content(Ui.row(this,choice,null) {
+                sheet.dismiss()
+                // The sheet itself is no longer the active window before checking the task.
+                handler.postDelayed({ if(active) selected(choice) },350)
+            })
+        }
+        sheet.footer("Cancel" to {},"Stop assistance" to { stopSession() })
+        overlayDialog(sheet)
     }
-    private fun overlayDialog(builder:AlertDialog.Builder):AlertDialog {
+    private fun overlayDialog(sheet:Ui.Sheet):Dialog {
         choiceDialog?.dismiss()
-        return builder.create().also { choiceDialog=it; it.window?.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY); it.show() }
+        return sheet.show().also { choiceDialog=it }
     }
     private fun consentApp() {
         val pkg=readScreen().app
         if(pkg==packageName || ScreenPolicy.blockedPackage(pkg)) { say(Guide.PAUSED); return }
         val appName=try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg,0)).toString() } catch(_:Exception) { "the app on your screen" }
-        overlayDialog(AlertDialog.Builder(this).setTitle("Read this app for this session?")
-            .setMessage("Amelivo can read visible words and buttons in $appName until you stop sharing. Questions go to ${AiConfig.destination(this)} only after you review and send.\n\nKeep private details to yourself. Passwords, card entry, banking, medical records and private messages are not read when detected.")
-            .setPositiveButton("Allow for this session") { d,_ -> d.dismiss(); allowedApps.add(pkg); handler.postDelayed({ if(active) { screen=readScreen(); say(Guide.next(screen)) } },400) }
-            .setNegativeButton("Not now",null).setNeutralButton("Stop assistance") { _,_ -> stopSession() })
+        overlayDialog(Ui.sheet(this,"Read this app for this session?","Amelivo can read visible words and buttons in $appName until you stop sharing. Questions go to ${AiConfig.destination(this)} only after you review and send.",true)
+            .content(Ui.mutedText(this,"Keep private details to yourself. Passwords, card entry, banking, medical records and private messages are not read when detected.",16f).apply { setPadding(0,Ui.dp(context,8),0,0) })
+            .action("Allow for this session",Ui.Style.PRIMARY) { allowedApps.add(pkg); handler.postDelayed({ if(active) { screen=readScreen(); say(Guide.next(screen)) } },400) }
+            .footer("Not now" to {},"Stop assistance" to { stopSession() }))
     }
-    private fun compose() {
-        val input=EditText(this).apply { hint="What would you like to do?"; textSize=21f; minLines=2; isSaveEnabled=false; filters=arrayOf(android.text.InputFilter.LengthFilter(500)) }
-        overlayDialog(AlertDialog.Builder(this).setTitle("Ask Amelivo").setView(input)
-            .setPositiveButton("Review question") { d,_ -> val q=input.text.toString().trim(); d.dismiss(); handler.postDelayed({ if(active && q.isNotBlank()) review(q) },400) }
-            .setNegativeButton("Cancel",null).setNeutralButton("Stop assistance") { _,_ -> stopSession() })
+    private fun compose(newTask:Boolean=false) {
+        val replying=taskActive && !newTask
+        val sheet=Ui.sheet(this,if(replying) "Your message" else "What would you like to do?",if(replying) null else "Tell me in your own words. I’ll guide you one step at a time.",true)
+        val input=Ui.input(this,if(replying) "Type your message…" else "e.g. Help me use Maps").apply {
+            isSaveEnabled=false; importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            filters=arrayOf(android.text.InputFilter.LengthFilter(500))
+        }
+        sheet.content(input)
+        if(!replying) {
+            sheet.content(Ui.eyebrow(this,"Ideas").apply { setPadding(0,Ui.dp(context,14),0,0) })
+            val ideas=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+            listOf("Make the text bigger","Send a photo to my family","Find a bus timetable").forEach { idea ->
+                ideas.addView(Ui.chip(this,idea,Ui.pale,Ui.green).apply {
+                    textSize=16f*Ui.scale(context); minHeight=Ui.dp(context,44); gravity=Gravity.CENTER_VERTICAL; isClickable=true; isFocusable=true
+                    setPadding(Ui.dp(context,16),Ui.dp(context,8),Ui.dp(context,16),Ui.dp(context,8))
+                    setOnClickListener { input.setText(idea); input.setSelection(idea.length) }
+                },LinearLayout.LayoutParams(-2,-2).apply { topMargin=Ui.dp(this@AmelivoService,8) })
+            }
+            sheet.content(ideas)
+        }
+        sheet.action("Continue",Ui.Style.PRIMARY,keepOpen=true) {
+            val q=input.text.toString().trim()
+            if(q.isNotBlank()) { sheet.dismiss(); handler.postDelayed({ if(active) review(q,newTask) },400) }
+        }
+        val next=sheet.lastAction!!
+        next.contentDescription="Continue to review"
+        Ui.setEnabled(next,false)
+        input.addTextChangedListener(object:android.text.TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { Ui.setEnabled(next,!s.isNullOrBlank()) }
+            override fun afterTextChanged(s:android.text.Editable?) {}
+        })
+        sheet.footer("Cancel" to {},"Stop assistance" to { stopSession() })
+        overlayDialog(sheet)
     }
     private fun simplerExplanation() {
         screen=readScreen()
         if(screen.safe) review("Please explain this guidance more simply, one step at a time: "+last.take(300)) else say(Guide.next(screen))
     }
-    private fun review(question:String) {
+    private fun review(question:String,newTask:Boolean=false) {
         val snapshot=readScreen(); screen=snapshot
         if(!snapshot.isBookingDemo && ScreenPolicy.sensitive(listOf(question))) { say(Guide.PAUSED); return }
         val contextQuestion=question
-        val disclosure=(if(AiConfig.provider(this)=="ollama") "The AI runs on your computer. " else "The remote AI provider may retain requests under its data policy. ")+"Your recent conversation is included to remember what you mean. Amelivo keeps it only until assistance stops. Starting a guided task also sends supported installed app names so AI can suggest which to open. "
-        overlayDialog(AlertDialog.Builder(this).setTitle("Send this question to AI?")
-            .setMessage("To: ${AiConfig.destination(this)}\n\n$disclosure No screenshot or audio is sent by Amelivo.\n\nRequest: $contextQuestion\n\nScreen labels:\n${snapshot.labels.joinToString(" · ")}\n\nStart guided task shares visible labels and recent guidance automatically after screen changes, until you confirm completion or stop. Private values remain excluded. AI can make mistakes. You make every tap.")
-            .setPositiveButton(if(taskActive) "Send question" else "Start guided task") { d,_ -> d.dismiss(); handler.postDelayed({ if(active) { conversation.user(question); val current=readScreen(); if(!taskActive) startTask(question) else if(awaitingLaunch) startTask((userGoal+" "+question).take(500)) else if(current.safe) sendQuestion(current,contextQuestion) else say(Guide.next(current)) } },400) }
-            .apply { if(taskActive) setNeutralButton("New task") { d,_ -> d.dismiss(); handler.postDelayed({ if(active) startTask(question) },400) } }
-            .setNegativeButton("Cancel",null))
+        val sheet=Ui.sheet(this,"Ready to send?",null,true)
+        val quote=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; background=Ui.bg(Ui.pale,Ui.dp(context,20).toFloat()); setPadding(Ui.dp(context,18),Ui.dp(context,10),Ui.dp(context,18),Ui.dp(context,12)) }
+        quote.addView(Ui.text(this,question,21f,true))
+        sheet.content(quote.apply { layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@AmelivoService,6) } })
+        sheet.content(Ui.chip(this,"To ${AiConfig.destination(this)}",Ui.sunSoft,Ui.ink).apply { layoutParams=LinearLayout.LayoutParams(-2,-2).apply { topMargin=Ui.dp(this@AmelivoService,12) } })
+        sheet.content(Ui.mutedText(this,"Shares visible screen text while help is on. You can stop anytime.",16f).apply { setPadding(0,Ui.dp(context,10),0,0) })
+        val policy=if(AiConfig.provider(this)=="ollama") "The AI runs on your computer." else "The remote AI provider may retain requests under its data policy."
+        val shared=Ui.text(this,"$policy\n\nYour message and recent conversation are included. Conversation stays in Amelivo only until you stop. App names may help choose where to start. Password and input values are left out. No screenshot or audio is sent. AI can make mistakes.\n\nScreen text:\n"+snapshot.labels.joinToString("\n"),15f).apply {
+            visibility=android.view.View.GONE; setTextColor(Ui.muted); background=Ui.bg(Ui.cream,Ui.dp(context,16).toFloat()); setPadding(Ui.dp(context,14),Ui.dp(context,10),Ui.dp(context,14),Ui.dp(context,10))
+        }
+        val details=Ui.textButton(this,"View shared screen text") {}.apply { gravity=Gravity.CENTER_VERTICAL or Gravity.START; setPadding(0,Ui.dp(context,6),Ui.dp(context,14),Ui.dp(context,6)) }
+        details.setOnClickListener { val opening=shared.visibility!=android.view.View.VISIBLE; shared.visibility=if(opening) android.view.View.VISIBLE else android.view.View.GONE; details.text=if(opening) "Hide screen text" else "View shared screen text" }
+        sheet.content(details); sheet.content(shared)
+        sheet.action(if(taskActive && !newTask) "Send question" else "Start guided task",Ui.Style.PRIMARY) { handler.postDelayed({ if(active) { val current=readScreen(); if(newTask || !taskActive) startTask(question) else { conversation.user(question); if(awaitingLaunch) startTask((userGoal+" "+question).take(500)) else if(current.safe) sendQuestion(current,contextQuestion) else say(Guide.next(current)) } } },400) }
+        if(taskActive && !newTask) sheet.action("New task") { handler.postDelayed({ if(active) startTask(question) },400) }
+        sheet.footer("Cancel" to {})
+        overlayDialog(sheet)
     }
     private fun sendQuestion(snapshot:Guide.Screen,question:String,demo:Boolean=false,verifyResult:Boolean=false,retryAttempt:Int=0) {
         if(!sameContent(readScreen(),snapshot)) {

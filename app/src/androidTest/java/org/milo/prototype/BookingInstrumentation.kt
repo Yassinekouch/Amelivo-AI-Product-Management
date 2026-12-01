@@ -71,7 +71,7 @@ class BookingInstrumentation:Instrumentation() {
             if(click("Allow this app")) tap("Allow for this session"); tap("More"); tap("Ask a question")
             val field=nodes().first { it.className?.toString()=="android.widget.EditText" }
             field.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"How can I change brightness?") })
-            tap("Review question"); tap("Send question")
+            tap("Continue"); tap("Send question")
             await(120000) { text("AI guidance · check before you tap") && nodes().any { it.packageName?.toString()==Guide.PACKAGE && it.text?.toString()?.contains("brightness",true)==true } }
             check(true,"Real model guided the external Android Settings screen")
             val before=cardBounds()
