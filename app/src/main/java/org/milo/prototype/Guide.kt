@@ -5,9 +5,10 @@ object Guide {
     const val PACKAGE="org.milo.prototype"
     const val TRAVEL_PACKAGE="org.amelivo.travel"
     const val PAUSED="This screen may contain private details, so I’ve paused reading. Enter passwords or card details directly in the app. Check the total and terms yourself before confirming."
-    data class Screen(val key:String,val labels:Set<String>,val safe:Boolean,val app:String=PACKAGE,val controls:Set<String> = emptySet(),val fields:Set<String> = emptySet(),val confirmedFields:Set<String> = emptySet(),val canScrollForward:Boolean=false) {
+    data class Screen(val key:String,val labels:Set<String>,val safe:Boolean,val app:String=PACKAGE,val controls:Set<String> = emptySet(),val fields:Set<String> = emptySet(),val confirmedFields:Set<String> = emptySet(),val canScrollForward:Boolean=false,val sliders:Set<String> = emptySet(),val sliderPositions:Map<String,Int> = emptyMap()) {
         val isBookingDemo get()=app==TRAVEL_PACKAGE && key.startsWith("booking:")
     }
+    fun sliderPositionLabel(name:String,position:Int) = "Slider position: $name ($position%)"
     fun bookingKey(labels:Set<String>):String?=labels.firstOrNull { it.matches(Regex("Daytrip journey • (train|flight) • [0-5]")) }?.let {
         val parts=it.split(" • "); "booking:"+parts[1]+":"+parts[2]
     }

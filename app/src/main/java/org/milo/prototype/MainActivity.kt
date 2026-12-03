@@ -146,6 +146,9 @@ class MainActivity : Activity() {
         sheet.content(Ui.toggle(this,"Gentle animation","Amelivo waves softly",prefs.getBoolean("animation",true)) { on ->
             prefs.edit().putBoolean("animation",on).apply(); render(); AmelivoService.instance?.refreshOverlay()
         })
+        sheet.content(Ui.toggle(this,"Agent mode (beta)","Plans the task, remembers it and finds another way when stuck. You still make every tap.",prefs.getBoolean("agent_mode",true)) { on ->
+            prefs.edit().putBoolean("agent_mode",on).apply()
+        })
         sheet.content(Ui.eyebrow(this,"More").apply { setPadding(0,Ui.dp(context,18),0,0) })
         sheet.content(Ui.row(this,"Voice settings","Voice controls: More → Voice & display.") { try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) } catch(_:Exception) { startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) } })
         sheet.content(Ui.row(this,"AI connection",AiConfig.destination(this)) { startActivity(Intent(this,AiSettingsActivity::class.java)) })

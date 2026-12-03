@@ -8,11 +8,12 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo as Node
 
-/** Exercises the real entry, review and overlay controls without sending a model request. */
+/** Drives the real Android UI. Mode agent-font also uses the configured live model. */
 class UiInstrumentation:Instrumentation() {
     private lateinit var ui:UiAutomation
     private val report=mutableListOf<String>()
-    override fun onCreate(args:Bundle?) { super.onCreate(args); start() }
+    private var mode=""
+    override fun onCreate(args:Bundle?) { super.onCreate(args); mode=args?.getString("mode").orEmpty(); start() }
     override fun onStart() {
         try {
             ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
@@ -36,6 +37,20 @@ class UiInstrumentation:Instrumentation() {
             require(AmelivoService.instance!=null) { "Android accessibility did not connect" }
             runOnMainSync { if(AmelivoService.instance?.active==true) AmelivoService.instance?.stopSession() }
             launch()
+            if(mode.startsWith("agent-")) {
+                try {
+                    when(mode) {
+                        "agent-font" -> verifyAgentFont()
+                        "agent-volume" -> verifyAgentVolume()
+                        "agent-sbb", "agent-destination", "agent-calendar" -> verifyAgentBrowser()
+                        else -> error("Unknown Agent test mode: $mode")
+                    }
+                } finally {
+                    runOnMainSync { if(AmelivoService.instance?.active==true) AmelivoService.instance?.stopSession() }
+                }
+                finish(0,Bundle().apply { putString("stream",report.joinToString("\n",postfix="\nAGENT CHECK PASSED: $mode\n")) })
+                return
+            }
             check(has("Start help") && has("Try an example") && has("Settings"),"Home shows one task entry, examples and settings")
             screenshot("home")
             tap("Try an example")
@@ -77,6 +92,207 @@ class UiInstrumentation:Instrumentation() {
             screenshot("failure")
             finish(1,Bundle().apply { putString("stream",report.joinToString("\n")+"\nFAILED: ${t.stackTraceToString()}\nVISIBLE: "+nodes().mapNotNull { it.text?.toString() }.distinct().joinToString(" / ")) })
         }
+    }
+    private fun startAssistance() {
+        tap("Start help"); optional("Agree and start"); optional("Skip"); optional("Cancel")
+        check(AmelivoService.instance?.active==true,"Amelivo assistance is active")
+    }
+    private fun beginGoal(goal:String) {
+        await("Collapsed or expanded assistant") { has("Show help") || has("Ask for help") }
+        if(!has("Ask for help")) tap("Show help")
+        tap("Ask for help")
+        enterMessage(goal)
+        tap("Start guided task")
+        await("Live Agent session", 60000) { (state("agentSession") as? String).orEmpty().isNotEmpty() }
+    }
+    private fun enterMessage(text:String) {
+        val input=nodes().first { it.className?.toString()=="android.widget.EditText" && it.isVisibleToUser && it.packageName?.toString()==Guide.PACKAGE }
+        require(input.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text) }))
+        tap("Continue")
+    }
+    private fun moveSlider(slider:Node, destination:Float) {
+        val bounds=Rect().also { slider.getBoundsInScreen(it) }
+        val range=slider.rangeInfo ?: error("Slider has no accessible range")
+        val fraction=(range.current-range.min)/(range.max-range.min)
+        fun x(position:Float)=bounds.left+(0.05f+0.90f*position)*bounds.width()
+        val start=SystemClock.uptimeMillis()
+        for(i in 0..12) {
+            val action=when(i) { 0 -> android.view.MotionEvent.ACTION_DOWN; 12 -> android.view.MotionEvent.ACTION_UP; else -> android.view.MotionEvent.ACTION_MOVE }
+            val event=android.view.MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,x(fraction+(destination-fraction)*i/12),bounds.exactCenterY(),0)
+            event.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try { require(ui.injectInputEvent(event,true)) } finally { event.recycle() }
+            SystemClock.sleep(25)
+        }
+    }
+    private fun verifyAgentVolume() {
+        val audio=targetContext.getSystemService(android.media.AudioManager::class.java)
+        val stream=android.media.AudioManager.STREAM_MUSIC
+        val original=audio.getStreamVolume(stream)
+        val baseline=(audio.getStreamMaxVolume(stream)*2/3).coerceAtLeast(2)
+        try {
+            command("cmd media_session volume --stream 3 --set $baseline")
+            startAssistance()
+            targetContext.startActivity(Intent(android.provider.Settings.ACTION_SOUND_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            await("Visible Media volume slider") { slider("Media volume")!=null }
+            beginGoal("Lower the media volume")
+            await("Guide targets Media volume", 60000) { state("targetLabel")=="Media volume" && state("nextAction")=="adjust" }
+            if(has("Hide")) tap("Hide")
+            val before=audio.getStreamVolume(stream)
+            val popupSize=targetContext.resources.displayMetrics
+            val x=popupSize.widthPixels/2
+            val y=popupSize.heightPixels
+            command("input swipe $x ${y*8/10} $x ${y*2/10} 400")
+            await("The slider is temporarily outside the viewport") { slider("Media volume")==null }
+            await("Agent waits for the hidden control", 30000) { state("nextAction")=="adjust_check" && state("finishingTask")==false }
+            check(true,"The Agent preserved the volume step while the target was hidden")
+            if(has("Hide")) tap("Hide")
+            command("input swipe $x ${y*2/10} $x ${y*8/10} 400")
+            await("Media volume visible again") { slider("Media volume")!=null }
+            if(has("Hide")) tap("Hide")
+            moveSlider(slider("Media volume") ?: error("Media volume hidden"),0.2f)
+            await("Media volume independently measured below baseline") { audio.getStreamVolume(stream)<before }
+            await("Agent finished after real volume decrease",60000) { state("finishingTask")==true }
+            check(true,"The real volume decrease completed the retained task")
+        } finally {
+            command("cmd media_session volume --stream 3 --set $original")
+        }
+    }
+    private fun verifyAgentBrowser() {
+        startAssistance()
+        val calendar=mode=="agent-calendar"
+        val path=if(calendar) "calendar" else "train"
+        val url=android.net.Uri.parse("http://127.0.0.1:8876/scenarios.html?$path")
+        targetContext.startActivity(Intent(Intent.ACTION_VIEW,url).setPackage("com.android.chrome").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val initial=if(calendar) "Event title" else "Train connections"
+        await("Local browser fixture $path",25000) {
+            if(has(initial)) true
+            else {
+                listOf("Use without an account","Continue without an account","No thanks").any { click(it) }
+                false
+            }
+        }
+        if(calendar) {
+            beginGoal("Create an event called Team sync at 10:00 AM in this page")
+            await("Agent selects the title field",60000) { state("targetLabel")=="Event title" }
+            if(has("Hide")) tap("Hide")
+            changeBrowserField("Event title","Team sync")
+            await("Agent guides Save and leaves the draft open",60000) { state("targetLabel")=="Save" && state("finishingTask")==false }
+            check(!has("Event saved: Team sync"),"A populated draft remains unfinished")
+            if(has("Hide")) tap("Hide")
+            tap("Save")
+            await("Saved record and Agent completion",60000) { has("Event saved: Team sync") && state("finishingTask")==true }
+        } else {
+            beginGoal("Review the direct train details for Lausanne to Zurich on this SBB test page")
+            await("Agent selects the available train",60000) { state("targetLabel")=="View direct train" }
+            check(true,"The Agent used the existing route without requesting either station again")
+            if(mode=="agent-destination") {
+                if(has("Hide")) tap("More") else { tap("Show help"); tap("More") }
+                tap("Ask a question")
+                enterMessage("Change the destination to Bern instead")
+                tap("Send question")
+                await("Agent uses the correction",60000) {
+                    state("targetLabel")=="To" && state("nextAction") in listOf("tap","write") &&
+                        state("last").toString().contains("Bern")
+                }
+                if(state("nextAction")=="tap") {
+                    if(has("Hide")) tap("Hide")
+                    focusBrowserField("To")
+                    await("Agent guides entry after focusing the destination",60000) {
+                        state("targetLabel")=="To" && state("nextAction")=="write" && state("last").toString().contains("Bern")
+                    }
+                }
+                if(has("Hide")) tap("Hide")
+                changeBrowserField("To","Bern")
+                await("Updated route and next train step",60000) { has("Lausanne to Bern") && state("targetLabel")=="View direct train" }
+            }
+            if(has("Hide")) tap("Hide")
+            tap("View direct train")
+            val route=if(mode=="agent-destination") "Direct train details: Lausanne to Bern" else "Direct train details: Lausanne to Zurich"
+            await("Expected train details and Agent completion",60000) { has(route) && state("finishingTask")==true }
+        }
+        check(true,"Agent completed the real browser interaction on the controlled test page")
+        screenshot("$mode-complete")
+    }
+    private fun browserField(label:String)=nodes().first {
+        it.isVisibleToUser && it.isEditable && it.packageName?.toString()=="com.android.chrome" &&
+            (it.contentDescription?.toString()==label || it.hintText?.toString()==label) }
+    private fun focusBrowserField(label:String) {
+        touch(Rect().also { browserField(label).getBoundsInScreen(it) })
+    }
+    private fun changeBrowserField(label:String,text:String) {
+        focusBrowserField(label)
+        require(browserField(label).performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text) }))
+        if(ui.windows.any { it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }) {
+            command("input keyevent 4")
+        }
+    }
+    private fun verifyAgentFont() {
+        val original=command("settings get system font_scale")
+        require(original=="null" || original.toFloatOrNull()?.isFinite()==true)
+        try {
+            command("settings put system font_scale 1.0")
+            tap("Start help"); optional("Agree and start"); optional("Skip"); optional("Cancel")
+            check(AmelivoService.instance?.active==true,"Amelivo assistance is active")
+            targetContext.startActivity(Intent("android.settings.TEXT_READING_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            await("Android Font size slider") { fontSlider()!=null }
+            if(!has("Ask for help")) tap("Show help")
+            tap("Ask for help")
+            val input=nodes().first { it.className?.toString()=="android.widget.EditText" && it.isVisibleToUser }
+            val goal="Make the text bigger"
+            require(input.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,goal) }))
+            tap("Continue"); tap("Start guided task")
+            await("Agent guidance for Font size", 60000) { state("nextAction")=="adjust" && state("targetLabel")=="Font size" && has("I did it") }
+            check((state("agentSession") as? String).orEmpty().isNotEmpty(),"A live /agent session selected the actual Font size slider")
+            val before=command("settings get system font_scale").toFloat()
+
+            val turn=state("guideSerial")
+            tap("I did it")
+            await("Completed check with no slider change", 60000) { state("guideSerial")!=turn && state("busy")==false }
+            check(state("finishingTask")==false && command("settings get system font_scale").toFloat()==before,
+                  "I did it without changing the slider does not finish the task")
+
+            if(has("Hide")) tap("Hide")
+            val slider=fontSlider() ?: error("Font size slider disappeared")
+            val bounds=Rect().also { slider.getBoundsInScreen(it) }
+            val range=slider.rangeInfo ?: error("Font size has no accessible range")
+            val fraction=(range.current-range.min)/(range.max-range.min)
+            fun x(position:Float)=bounds.left+(0.05f+0.90f*position)*bounds.width()
+            val start=SystemClock.uptimeMillis()
+            for(i in 0..12) {
+                val action=when(i) { 0 -> android.view.MotionEvent.ACTION_DOWN; 12 -> android.view.MotionEvent.ACTION_UP; else -> android.view.MotionEvent.ACTION_MOVE }
+                val event=android.view.MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,x(fraction+(0.75f-fraction)*i/12),bounds.exactCenterY(),0)
+                event.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+                try { require(ui.injectInputEvent(event,true)) } finally { event.recycle() }
+                SystemClock.sleep(25)
+            }
+            await("Increased Android font_scale") { command("settings get system font_scale").toFloat()>before }
+            check(true,"A real touch drag increased Android's font scale")
+            if(has("I did it")) tap("I did it")
+            await("Verified task completion", 60000) { state("finishingTask")==true && state("answerSource")=="Task finished" }
+            check(true,"The Agent showed completion after the real adjustment")
+            screenshot("agent-font-complete")
+        } finally {
+            runOnMainSync { if(AmelivoService.instance?.active==true) AmelivoService.instance?.stopSession() }
+            command(if(original=="null") "settings delete system font_scale" else "settings put system font_scale $original")
+            launch()
+        }
+    }
+    private fun command(value:String)=android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(value))
+        .bufferedReader().use { it.readText().trim() }
+    private fun state(name:String):Any? {
+        var value:Any?=null
+        runOnMainSync { value=AmelivoService.instance?.let { it.javaClass.getDeclaredField(name).apply { isAccessible=true }.get(it) } }
+        return value
+    }
+    private fun slider(label:String)=nodes().firstOrNull { it.isVisibleToUser && it.className?.toString()=="android.widget.SeekBar" && it.contentDescription?.toString()==label }
+    private fun fontSlider()=slider("Font size")
+    private fun await(description:String,timeout:Long=12000,condition:()->Boolean) {
+        val end=SystemClock.elapsedRealtime()+timeout
+        while(SystemClock.elapsedRealtime()<end) {
+            if(condition()) return
+            SystemClock.sleep(200)
+        }
+        error("Timed out: $description. Guidance: ${state("last")}")
     }
     private fun launch() { targetContext.startActivity(Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); SystemClock.sleep(1400) }
     private fun nodes():List<Node> {

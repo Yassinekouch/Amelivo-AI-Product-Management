@@ -1,4 +1,5 @@
-"""Local research gateway. No prompt/body/access logging. No model tools or action execution."""
+"""Local research gateway. No prompt/body/access logging. No action execution on the phone:
+the /agent loop only chooses guidance tools; the person makes every tap."""
 import hmac
 import datetime
 import json
@@ -12,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PROVIDER = os.environ.get("AMELIVO_PROVIDER", "ollama")
 MODEL = os.environ.get("AMELIVO_MODEL", {"ollama": "qwen2.5:7b", "agnes": "agnes-2.5-flash"}.get(PROVIDER, ""))
 TOKEN = os.environ.get("AMELIVO_SERVER_TOKEN", "")
-VERSION = 50
+VERSION = 54
 LOCK = threading.BoundedSemaphore(1)
 BLOCKED = ("bank", "wallet", "finance", "payment", "password", "authenticator", "health", "medical", "whatsapp", "telegram", "messaging", "messenger", "gmail", "outlook", "threema", "signal", "facebook.orca", "protonmail")
 PRIVATE = re.compile(r"\b(password|passcode|passkey|pin code|card number|security code|cvv|iban|banking|bank account|medical|patient|diagnosis|inbox|private message|mot de passe|passwort|numéro de carte|kartennummer)\b", re.I)
@@ -98,6 +99,30 @@ def validate(data):
         raise ValueError("sensitive")
     context={"package": package, "question": question, "visible_labels": labels, "controls": controls, "demo": demo, "history":history, "task":data.get("task",False) is True, "desired_result":str(data.get("desired_result", ""))[:500]}
     context["fields"]=fields
+    sliders = data.get("sliders", [])
+    if not isinstance(sliders, list) or len(sliders) > 20 or any(not isinstance(x, str) for x in sliders) or not set(sliders).issubset(controls) or set(sliders).intersection(fields):
+        raise ValueError("payload")
+    if sliders:
+        context["sliders"] = sliders
+    positions = data.get("slider_positions", {})
+    if not isinstance(positions, dict) or not set(positions).issubset(sliders) or any(
+        type(value) is not int or not 0 <= value <= 100 for value in positions.values()
+    ):
+        raise ValueError("payload")
+    if positions:
+        context["slider_positions"] = positions
+    slider_check = data.get("slider_check")
+    if slider_check is not None:
+        if not isinstance(slider_check, dict):
+            raise ValueError("payload")
+        target = slider_check.get("target")
+        before, after = slider_check.get("before"), slider_check.get("after")
+        if target not in sliders or any(type(value) is not int or not 0 <= value <= 100 for value in (before, after)):
+            raise ValueError("payload")
+        context["slider_check"] = {"target": target, "before": before, "after": after}
+        if before != after:
+            context["slider_evidence"] = f"Slider position: {target} ({after}%)"
+            context["visible_labels"] = [*labels, context["slider_evidence"]]
     context["conversation"]=conversation
     context["user_requests"]=requests
     context["confirmed_fields"]=confirmed
@@ -152,9 +177,54 @@ def agnes_json(instructions, user, schema):
     return fenced.group(1) if fenced else content
 
 
+def model_json(prompt, body, schema, max_tokens=350, agnes_hint=""):
+    """One schema-constrained model call for planning/agent decisions. Returns the raw JSON text."""
+    if PROVIDER=="ollama":
+        result=post_json("http://127.0.0.1:11434/api/chat",{"model":MODEL,"stream":False,"format":schema,"keep_alive":"10m","options":{"temperature":0,"num_predict":max_tokens,"num_ctx":8192},"messages":[{"role":"system","content":prompt},{"role":"user","content":body}]})
+        return result["message"]["content"]
+    if PROVIDER=="agnes":
+        return agnes_json(prompt+agnes_hint,body,schema)
+    result=post_json("https://api.openai.com/v1/responses",{"model":MODEL,"store":False,"instructions":prompt,"input":body,"max_output_tokens":max_tokens+100,"text":{"format":{"type":"json_object"}}},os.environ.get("OPENAI_API_KEY"))
+    return "".join(c.get("text","") for item in result.get("output",[]) for c in item.get("content",[]) if c.get("type")=="output_text")
+
+
+def relative_slider_direction(goal, target):
+    """Recognize a single relative adjustment without guessing a requested level."""
+    goal = goal.strip().casefold().rstrip(".!?。！？")
+    goal = re.sub(r"^(?:(?:please|help me|how (?:can|do) i)\s+|(?:请|帮我|我要|我想))+", "", goal)
+    name = re.escape(target.casefold())
+    increase = rf"(?:increase|raise|turn up)\s+(?:the\s+)?{name}|(?:调大|调高|提高|增大)\s*{name}"
+    decrease = rf"(?:decrease|reduce|lower|turn down)\s+(?:the\s+)?{name}|(?:调小|调低|降低|减小)\s*{name}"
+    if target.casefold() == "font size":
+        increase += r"|make (?:the )?(?:text|font) (?:bigger|larger)|(?:把)?(?:字|字体|文字)(?:调大|变大|放大)|调大(?:字|字号|字体)"
+        decrease += r"|make (?:the )?(?:text|font) smaller|(?:把)?(?:字|字体|文字)(?:调小|变小|缩小)|调小(?:字|字号|字体)"
+    if re.fullmatch(increase, goal):
+        return 1
+    if re.fullmatch(decrease, goal):
+        return -1
+    return 0
+
+
 def generate(context, retried=False):
     if context["question"].startswith("OVERVIEW:"):
         return {"answer":"First, open the app or website you want to use. We’ll follow one clear step at a time and check the result together. You’ll make each tap yourself.","target":"","source":"overview"}
+    slider = context.get("slider_check")
+    relative_direction = 0
+    if slider and (context.get("task") or context.get("verify_result")):
+        target = slider["target"]
+        goal = context.get("desired_result") or context["question"]
+        latest = (context.get("user_requests") or [goal])[-1]
+        relative_direction = relative_slider_direction(goal, target)
+        if relative_direction != relative_slider_direction(latest, target):
+            relative_direction = 0
+        if relative_direction * (slider["after"] - slider["before"]) > 0:
+            chinese = re.search(r"[\u3400-\u9fff]", latest)
+            if chinese:
+                answer = f"「{target}」已{'调高' if relative_direction > 0 else '调低'}。"
+            else:
+                answer = f"‘{target}’ is now {'higher' if relative_direction > 0 else 'lower'}."
+            return {"answer": answer, "target": "", "action": "explain", "status": "complete",
+                    "source": "visible-controls", "evidence": [context["slider_evidence"]]}
     # Explicit app names can be resolved without asking a model to reinterpret
     # an unrelated native screen as progress. Never discard an unsaved draft.
     app_names=[("Google Maps","com.google.android.apps.maps"),("Google Calendar","com.google.android.calendar")]
@@ -210,7 +280,7 @@ def generate(context, retried=False):
         choices=[x for x in choices if x!="Add notification"]
         context.update(controls=choices,reminder_change="Replace the existing draft notification using Remove notification first; then Add notification and choose the requested time.")
     schema={"type":"object", "properties":{"target":{"type":"string","enum":[""]+choices},"answer":{"type":"string"}}, "required":["target","answer"], "additionalProperties":False}
-    schema["properties"]["action"] = {"type": "string", "enum": ["tap", "write", "scroll", "gesture", "clarify", "explain"]}
+    schema["properties"]["action"] = {"type": "string", "enum": ["tap", "write", "adjust", "scroll", "gesture", "clarify", "explain"]}
     checking=context.get("verify_result") or context.get("task")
     if checking:
         schema["properties"].update(status={"type":"string","enum":["working","complete"]},evidence={"type":"array","items":{"type":"string"},"maxItems":3})
@@ -223,6 +293,10 @@ def generate(context, retried=False):
     instructions+="\nInclude action: tap, write, scroll, gesture, clarify, or explain. Keep the exact on-screen caption untranslated. protected_fields already contain text or were confirmed; preserve them without guessing their values. Use page headings, filled fields and current controls to infer what stage the user reached. When a list or section is visible but the needed choice is below the current viewport, give one directional scroll and say what to look for. If there is no verified next action, ask one specific question about the missing information. Do not imply the user failed unless they said so."
     instructions+="\nRead the current screen before deciding what information is missing. The user's message may only describe the goal. A results page can show that search inputs were already accepted, even when editable values are withheld. If the goal can continue from the current results, use them and do not ask for the inputs again. Do not assume an existing selection matches a different value the user explicitly requested."
     instructions+="\nOnly controls can be tapped. An imperative heading in visible_labels, such as 'Choose a result', is read-only unless its exact text is also in controls. If a results heading is visible but no selectable result is in controls, give a directional scroll to reveal the options, with action='scroll' and target=''. Do not tap the heading or ask the user to provide details already accepted by the search."
+    if context.get("sliders"):
+        instructions += "\nsliders lists controls already visible and adjustable. For a relevant slider use action='adjust', its exact label as target, and one drag instruction with a direction, e.g. Drag the ‘Font size’ slider slightly to the right. Do not tap a slider or scroll to reveal one already visible."
+    if context.get("slider_check"):
+        instructions += "\nslider_check contains the observed before and current position of the same slider, in percent of its range. If the direction of change achieves a relative goal such as making text larger or lowering the volume, mark it complete with action='explain', empty target and exact slider_evidence. A system tip is unrelated to the adjustment. An unchanged position, movement in the wrong direction, or a change short of a requested exact level does not prove completion. For a goal with multiple parts, verify the other parts as well."
     if showing_search_results:
         instructions+="\n'Edit search query' only edits the existing query. It never opens a result. To continue an existing search, use a verified relevant result or scroll to see more results. Prefer the service the person named. Do not infer that a result is a booking page from its title alone."
     if browsing_results:
@@ -247,6 +321,8 @@ def generate(context, retried=False):
         instructions+="\nRESULT CHECK: Check the ENTIRE original goal on EVERY screen. Use status=complete ONLY when the requested result is visibly achieved now; target must be empty and evidence must copy 1–3 exact visible_labels proving that result. A field filled/confirmed or an app opened is NOT completion. Start/Directions is not active navigation: Exit navigation proves navigation. Save/Create buttons are not proof of a saved event. If there is more to do, use status=working and give the next single step. Never say finished when uncertain."
     if context.get("task"):
         instructions+="\nTASK MEMORY: checkpoint is a previous screen-verified progress note, not a new objective. Return progress as a short note of what is ACTUALLY established on THIS screen and what remains. Copy 1–3 exact supporting labels into evidence. If nothing is established or the page is wrong, use progress='' and evidence=[]. Never invent completed steps, private field values or a new goal."
+    if context.get("agent_plan"):
+        instructions+="\nAGENT PLAN: agent_plan holds the planner's milestones toward the goal, short notes and verified progress. Use them only to orient: decide which milestone the CURRENT screen serves and give its next single verified step. A planner_hint, if present, explains why the previous route failed or what the person now wants. Milestones are not evidence of completion and never override visible controls."
     if context.get("user_requests"):
         instructions+="\nLATEST HUMAN REQUEST (higher priority than the original goal or any earlier assistant/screen-history suggestion): "+json.dumps(context["user_requests"][-1],ensure_ascii=False)+". Integrate this with the earlier user requests. If it corrects a travel mode, destination, date or preference, use the correction now; do not continue the superseded plan. Remember details already supplied instead of asking again."
         instructions+=" Acknowledging a correction does NOT apply it on the phone. When the corrected option is an actual visible control, give Tap ‘exact control’ and that target. An available option is not a selected option: only explicit selected-state evidence proves selection. Never claim to have changed anything."
@@ -287,7 +363,15 @@ Completion requires visible proof of the WHOLE requested result, target empty, a
         parsed = None
     if isinstance(parsed,dict) and context["package"]=="com.google.android.calendar" and "Creation menu" in choices and not parsed.get("target") and re.search(r"\+|\bplus\b",str(parsed.get("answer","")),re.I) and re.search(r"\b(create|add)\b.*\bevent\b",context["question"],re.I):
         parsed={"answer":"Tap ‘Creation menu’—the outlined button—to create your event.","target":"Creation menu"}
-    checked=check_answer(parsed, choices, context.get("demo", False),context.get("fields",[]))
+    sliders = set(context.get("sliders", ())).intersection(choices)
+    checked=check_answer(parsed, choices, context.get("demo", False),context.get("fields",[]),sliders)
+    if checked.get("action") == "scroll":
+        reveal = re.search(r"\bto\s+(?:find|reveal|locate)\b|(?:找到|找出|露出|显示)[「“]?", checked["answer"], re.I)
+        if reveal and any(
+            re.search(r"(?<!\w)" + re.escape(label) + r"(?!\w)", checked["answer"][reveal.end():], re.I)
+            for label in choices if label
+        ):
+            checked = {"answer": "The named control is already visible. Use an action appropriate for it if it advances the goal.", "target": ""}
     if browsing_results and checked.get("action") == "clarify":
         checked={"answer":"Continue with a verified result or scroll to see more. Do not request details needed only on a later page.","target":""}
     if direct_search and checked.get("action") == "clarify":
@@ -312,6 +396,8 @@ Completion requires visible proof of the WHOLE requested result, target empty, a
         evidence=parsed.get("evidence",[])
         valid=isinstance(evidence,list) and 1<=len(evidence)<=3 and all(isinstance(x,str) and x in context["visible_labels"] and not x.startswith(("Filled field:","Confirmed field:","Focused field:")) for x in evidence) and not parsed.get("target")
         valid=valid and not weather_day_wrong
+        if context.get("slider_check"):
+            valid=valid and context.get("slider_evidence") in evidence and not relative_direction
         if context["package"]=="com.google.android.apps.maps" and re.search(r"\bnavigation\b",context["question"],re.I):
             valid=valid and any(x in navigation_controls for x in context["visible_labels"])
         if context["package"]=="com.google.android.calendar" and re.search(r"\b(create|add)\b.*\bevent\b",context["question"],re.I):
@@ -367,7 +453,7 @@ Completion requires visible proof of the WHOLE requested result, target empty, a
     return checked
 
 
-def plan_task(data):
+def plan_task(data, with_subgoals=False):
     if not isinstance(data,dict) or data.get("provider")!=PROVIDER:
         raise ValueError("provider")
     goal=data.get("goal",""); apps=data.get("apps",[])
@@ -384,15 +470,14 @@ def plan_task(data):
     schema={"type":"object","properties":{"app_package":{"type":"string","enum":[""]+packages},"website":{"type":"string","enum":["none","sbb","swiss","search"]},"destination":{"type":"string"},"travel_mode":{"type":"string","enum":["driving","walking","transit","bicycling"]},"desired_result":{"type":"string"},"clarification":{"type":"string"}},"required":["app_package","website","destination","travel_mode","desired_result","clarification"],"additionalProperties":False}
     prompt+=" Use conversation to understand the request and latest corrections. Choose an installed app appropriate to an everyday task: Calendar for events/reminders, Maps for navigation, Clock for alarms, and a browser/search for current weather or websites. Do not require a starting point when the user means their current location. Ask only for essential missing details, not facts already supplied. For search, desired_result must be a short public search query without personal details."
     prompt+=" This step only chooses where to start. If a suitable app or website is clear, leave clarification empty. The person can enter dates, stations, search terms, and other details in that app. Ask a question only when no useful starting place can be chosen from the goal."
+    if with_subgoals:
+        # Agent mode: also break the goal into short on-screen milestones the
+        # person will reach themselves. They guide later steps; they are never executed.
+        schema["properties"]["subgoals"]={"type":"array","items":{"type":"string"},"maxItems":6}
+        schema["required"]=schema["required"]+["subgoals"]
+        prompt+=" Also return subgoals: 2-6 short milestones (each under 80 characters) the person will reach on screen, in order, ending with the desired result. Do not include taps on payment or send confirmations as already done."
     body=json.dumps({"goal":goal,"conversation":conversation,"available_apps":apps},ensure_ascii=False)
-    if PROVIDER=="ollama":
-        result=post_json("http://127.0.0.1:11434/api/chat",{"model":MODEL,"stream":False,"format":schema,"keep_alive":"10m","options":{"temperature":0,"num_predict":350,"num_ctx":8192},"messages":[{"role":"system","content":prompt},{"role":"user","content":body}]})
-        raw=result["message"]["content"]
-    elif PROVIDER=="agnes":
-        raw=agnes_json(prompt+" Use website='none' when no website is needed and travel_mode='driving' when the task is unrelated to travel.",body,schema)
-    else:
-        result=post_json("https://api.openai.com/v1/responses",{"model":MODEL,"store":False,"instructions":prompt,"input":body,"max_output_tokens":450,"text":{"format":{"type":"json_object"}}},os.environ.get("OPENAI_API_KEY"))
-        raw="".join(c.get("text","") for item in result.get("output",[]) for c in item.get("content",[]) if c.get("type")=="output_text")
+    raw=model_json(prompt,body,schema,350,agnes_hint=" Use website='none' when no website is needed and travel_mode='driving' when the task is unrelated to travel.")
     plan=json.loads(raw)
     if not isinstance(plan,dict) or plan.get("app_package","") not in packages+[""]:
         raise ValueError("payload")
@@ -404,10 +489,15 @@ def plan_task(data):
         if plan.get("travel_mode") == "" and not plan["destination"] and plan.get("website") == "none" and plan.get("app_package") != "com.google.android.apps.maps":
             plan["travel_mode"] = "driving"
     if plan.get("website") not in ("none","sbb","swiss","search") or plan.get("travel_mode") not in ("driving","walking","transit","bicycling"): raise ValueError("payload")
+    if with_subgoals:
+        steps=plan.get("subgoals") if isinstance(plan.get("subgoals"),list) else []
+        plan["subgoals"]=[s.strip()[:120] for s in steps if isinstance(s,str) and s.strip() and not PRIVATE.search(s)][:6]
+    else:
+        plan.pop("subgoals",None)
     return plan
 
 
-def check_answer(parsed, controls, demo=False,fields=None):
+def check_answer(parsed, controls, demo=False,fields=None,sliders=()):
     fallback = {"answer": "I cannot verify a clear next step on this screen. Please ask a more specific question, or ask a person.", "target": ""}
     if not isinstance(parsed, dict):
         return fallback
@@ -417,6 +507,14 @@ def check_answer(parsed, controls, demo=False,fields=None):
     if target and target not in controls:
         return fallback
     instruction_text=re.sub(r"\s+"," ",answer.strip())
+    if target in sliders or parsed.get("action") == "adjust":
+        drag = re.search(r"(?i)^(?:please\s+)?(?:drag|move|slide)\s+|^(?:把|将|拖动|滑动)", instruction_text)
+        direction = re.search(r"\b(?:left|right|up|down)\b|[向往][左右上下]", instruction_text, re.I)
+        extra_action = re.search(r"\b(?:tap|press|click|scroll|swipe|then|type)\b|然后|接着|点击|滚动", instruction_text, re.I)
+        if (target not in sliders or parsed.get("action") != "adjust" or not drag or not direction
+                or extra_action or target.casefold() not in answer.casefold() or (PRIVATE if demo else SENSITIVE).search(answer)):
+            return fallback
+        return {"answer": answer.strip(), "target": target, "action": "adjust", "provider": PROVIDER, "model": MODEL}
     chinese_tap=CHINESE_TAP.match(instruction_text)
     writing=CHINESE_WRITE.match(instruction_text) or re.search(r"(?i)^\s*(?:please\s+)?(?:write|type|enter)\b|(?<!to )\b(?:write|type|enter)\s+[‘\"']",instruction_text)
     if writing and fields is not None and target not in fields:
@@ -450,6 +548,11 @@ def check_answer(parsed, controls, demo=False,fields=None):
     if parsed.get("action", action) != action:
         return fallback
     return {"answer": answer.strip(), "target": target, "action": action, "provider": PROVIDER, "model": MODEL}
+
+
+from agent import Agent, Rejected  # noqa: E402  (needs the pipeline functions above)
+AGENT = Agent(PROVIDER, lambda data: validate(data), lambda context: generate(context),
+              lambda data, with_subgoals=False: plan_task(data, with_subgoals), lambda *a, **k: model_json(*a, **k), PRIVATE)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -488,7 +591,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return self.respond(401, {"error": "pairing_required"})
-        if self.path not in ("/ask","/plan"):
+        if self.path not in ("/ask","/plan","/agent"):
             return self.respond(404, {})
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -497,12 +600,18 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(10)
             data=json.loads(self.rfile.read(length))
             context = validate(data) if self.path=="/ask" else data
+            if self.path=="/agent" and (not isinstance(data,dict) or data.get("provider")!=PROVIDER):
+                raise ValueError("provider")
         except (ValueError, TypeError) as exc:
             return self.respond(409 if str(exc) == "provider" else 422, {"error": "request_not_supported"})
         if not LOCK.acquire(blocking=False):
             return self.respond(429, {"error": "busy"})
         try:
-            self.respond(200, generate(context) if self.path=="/ask" else plan_task(context))
+            self.respond(200, AGENT.handle(context) if self.path=="/agent" else generate(context) if self.path=="/ask" else plan_task(context))
+        except LookupError:
+            self.respond(410, {"error": "session_expired"})
+        except Rejected as exc:
+            self.respond(409 if str(exc) == "provider" else 422, {"error": "request_not_supported"})
         except Exception:
             # No exception body, model prompt, token or screen text in logs or responses.
             self.respond(503, {"error": "model_unavailable"})

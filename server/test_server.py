@@ -5,6 +5,51 @@ from unittest.mock import patch
 import milo_server as m
 
 class GatewayTests(unittest.TestCase):
+    def test_slider_completion_requires_a_measured_change_with_current_evidence(self):
+        data = self.payload(task=True)
+        data.update(package="com.android.settings", question="Make text bigger",
+                    labels=["Font size", "Font size added to Quick Settings"],
+                    controls=["Font size"], sliders=["Font size"],
+                    slider_check={"target": "Font size", "before": 20, "after": 40})
+        done = {"answer": "The text size has increased.", "target": "", "action": "explain",
+                "status": "complete", "evidence": ["Slider position: Font size (40%)"]}
+        data["desired_result"] = data["question"]
+        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps(done)}}) as model:
+            self.assertEqual(m.generate(m.validate(data))["status"], "complete")
+            model.assert_not_called()
+            data["slider_check"]["before"] = 40
+            self.assertNotEqual(m.generate(m.validate(data))["status"], "complete")
+            data["slider_check"]["before"] = 60
+            self.assertNotEqual(m.generate(m.validate(data))["status"], "complete")
+
+    def test_visible_font_slider_rejects_scroll_and_accepts_adjustment(self):
+        data = self.payload(task=True)
+        data.update(package="com.android.settings", question="Make the text bigger",
+                    labels=["Font size", "Display size"], controls=["Font size", "Display size"],
+                    sliders=["Font size", "Display size"], can_scroll_forward=True)
+        scroll = {"answer": "Scroll down to reveal the Font size slider.", "target": "", "action": "scroll"}
+        adjust = {"answer": "Drag the ‘Font size’ slider slightly to the right.", "target": "Font size", "action": "adjust"}
+        with patch.object(m, "post_json", side_effect=[
+            {"message": {"content": json.dumps(reply)}} for reply in (scroll, adjust)
+        ]) as request:
+            reply = m.generate(m.validate(data))
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual((reply["action"], reply["target"]), ("adjust", "Font size"))
+        tap = {"answer": "Tap ‘Font size’.", "target": "Font size", "action": "tap"}
+        self.assertNotIn("model", m.check_answer(tap, data["controls"], sliders=data["sliders"]))
+        self.assertNotIn("model", m.check_answer(adjust, data["controls"]))
+
+    def test_scroll_to_reveal_existing_button_is_retried(self):
+        data = self.payload(task=True)
+        data.update(question="Save the draft", labels=["Save"], controls=["Save"], can_scroll_forward=True)
+        scroll = {"answer": "Scroll down to find the Save button.", "target": "", "action": "scroll"}
+        tap = {"answer": "Tap ‘Save’.", "target": "Save", "action": "tap"}
+        with patch.object(m, "post_json", side_effect=[
+            {"message": {"content": json.dumps(reply)}} for reply in (scroll, tap)
+        ]):
+            reply = m.generate(m.validate(data))
+        self.assertEqual((reply["action"], reply["target"]), ("tap", "Save"))
+
     def test_existing_search_query_is_not_a_booking_result(self):
         editor = m.SEARCH_QUERY_EDITOR
         data = self.payload(task=True)

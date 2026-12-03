@@ -75,10 +75,7 @@ class AiClient(private val context:Context) {
     data class Reply(val text:String,val target:String="",val fromModel:Boolean=false,val status:String="working",val evidence:List<String> = emptyList(),val recovery:Boolean=false,val visibleGuidance:Boolean=false,val progress:String="",val retry:Boolean=false,val action:String="")
     @Volatile private var connection:HttpURLConnection?=null
     fun cancel() { connection?.disconnect(); connection=null }
-    fun call(screen:Guide.Screen,question:String,history:List<String> = emptyList(),task:Boolean=false,verifyResult:Boolean=false,checkpoint:String="",dialogue:List<String> = emptyList(),requests:List<String> = emptyList(),goal:String=question):Reply {
-        val token=AiConfig.token(context)
-        if(token.isEmpty()) return Reply("AI is not connected yet. Run Start Amelivo on your computer, then connect your phone.")
-        require(AiConfig.validEndpoint(AiConfig.endpoint(context)))
+    private fun screenPayload(screen:Guide.Screen,question:String,history:List<String>,task:Boolean,verifyResult:Boolean,checkpoint:String,dialogue:List<String>,requests:List<String>,goal:String,beforeAdjustment:Pair<String,Int>?=null):JSONObject {
         val payload=JSONObject().put("provider",AiConfig.provider(context)).put("package",screen.app)
             .put("question",question.take(500)).put("labels",JSONArray(screen.labels.take(100).map { it.take(160) })).put("controls",JSONArray(screen.controls.take(80).map { it.take(160) })).put("demo",screen.isBookingDemo)
         payload.put("task",task).put("history",JSONArray(history.takeLast(6).map { it.take(200) })).put("desired_result",if(task) goal.take(500) else "")
@@ -87,8 +84,30 @@ class AiClient(private val context:Context) {
         payload.put("checkpoint",checkpoint.take(300))
         payload.put("local_date",java.time.LocalDate.now().toString()).put("timezone",java.time.ZoneId.systemDefault().id)
         payload.put("fields",JSONArray(screen.fields.take(20)))
+        val sliders=screen.sliders.intersect(screen.controls.take(80).toSet()).take(20)
+        payload.put("sliders",JSONArray(sliders))
+        payload.put("slider_positions",JSONObject(screen.sliderPositions.filterKeys { it in sliders }))
+        beforeAdjustment?.takeIf { it.first in sliders }?.let { (label,before) ->
+            screen.sliderPositions[label]?.let { after ->
+                payload.put("slider_check",JSONObject().put("target",label).put("before",before).put("after",after))
+            }
+        }
         payload.put("can_scroll_forward",screen.canScrollForward)
         payload.put("confirmed_fields",JSONArray(screen.confirmedFields.take(20)))
+        return payload
+    }
+    private fun failure(code:Int)=Reply(when(code) { 401 -> "Please reconnect using Start Amelivo on your computer."; 409 -> "The AI connection changed. Check AI connection in Settings & voice."; 422 -> Guide.PAUSED; 429 -> "I’m finishing another question. Please try again in a moment."; else -> "I can’t reach the AI right now. Check your computer connection, or ask someone you trust." })
+    private fun parseReply(result:JSONObject,screen:Guide.Screen):Reply {
+        val target=result.optString("target","")
+        if(target.isNotEmpty() && !(if(screen.isBookingDemo) target in screen.controls else ScreenPolicy.usableTarget(target,screen.controls))) return Reply("The AI mentioned a control I cannot verify on this screen. Please ask again or ask a person.")
+        val positionEvidence=screen.sliderPositions.map { (label,value) -> Guide.sliderPositionLabel(label,value) }
+        return Reply(result.getString("answer").take(650),target,result.has("model"),result.optString("status","working"),result.optJSONArray("evidence")?.let { a -> (0 until a.length()).map { a.getString(it) }.filter { it in screen.labels || it in positionEvidence } } ?: emptyList(),result.optBoolean("recovery",false),result.optString("source")=="visible-controls",result.optString("progress","").take(300),action=result.optString("action"))
+    }
+    fun call(screen:Guide.Screen,question:String,history:List<String> = emptyList(),task:Boolean=false,verifyResult:Boolean=false,checkpoint:String="",dialogue:List<String> = emptyList(),requests:List<String> = emptyList(),goal:String=question,beforeAdjustment:Pair<String,Int>?=null):Reply {
+        val token=AiConfig.token(context)
+        if(token.isEmpty()) return Reply("AI is not connected yet. Run Start Amelivo on your computer, then connect your phone.")
+        require(AiConfig.validEndpoint(AiConfig.endpoint(context)))
+        val payload=screenPayload(screen,question,history,task,verifyResult,checkpoint,dialogue,requests,goal,beforeAdjustment)
         val conn=URL(AiConfig.endpoint(context)+"/ask").openConnection() as HttpURLConnection
         connection=conn
         try {
@@ -96,12 +115,68 @@ class AiClient(private val context:Context) {
             conn.setRequestProperty("Content-Type","application/json"); conn.setRequestProperty("Authorization","Bearer $token"); conn.doOutput=true
             conn.outputStream.use { it.write(payload.toString().toByteArray()) }
             if(conn.responseCode==429) return Reply("I’m finishing the previous screen check. I’ll continue shortly.",retry=true)
-            if(conn.responseCode != 200) return Reply(when(conn.responseCode) { 401 -> "Please reconnect using Start Amelivo on your computer."; 409 -> "The AI connection changed. Check AI connection in Settings & voice."; 422 -> Guide.PAUSED; 429 -> "I’m finishing another question. Please try again in a moment."; else -> "I can’t reach the AI right now. Check your computer connection, or ask someone you trust." })
+            if(conn.responseCode != 200) return failure(conn.responseCode)
             val raw=conn.inputStream.bufferedReader().use { it.readText().take(12000) }
-            val result=JSONObject(raw)
-            val target=result.optString("target","")
-            if(target.isNotEmpty() && !(if(screen.isBookingDemo) target in screen.controls else ScreenPolicy.usableTarget(target,screen.controls))) return Reply("The AI mentioned a control I cannot verify on this screen. Please ask again or ask a person.")
-            return Reply(result.getString("answer").take(650),target,result.has("model"),result.optString("status","working"),result.optJSONArray("evidence")?.let { a -> (0 until a.length()).map { a.getString(it) }.filter { it in screen.labels } } ?: emptyList(),result.optBoolean("recovery",false),result.optString("source")=="visible-controls",result.optString("progress","").take(300),action=result.optString("action"))
+            return parseReply(JSONObject(raw),screen)
         } finally { conn.disconnect(); if(connection===conn) connection=null }
     }
+
+    // ---- Agent mode (/agent): the gateway keeps a short-lived task session with a plan,
+    // notes and a failure count, and answers with ONE tool. Every tap stays with the person.
+    data class AgentTurn(val session:String,val tool:String,val reply:Reply,val launch:LaunchPlan?=null,val summary:String="")
+    private fun postAgent(payload:JSONObject):Pair<Int,JSONObject?> {
+        val token=AiConfig.token(context)
+        require(token.isNotEmpty() && AiConfig.validEndpoint(AiConfig.endpoint(context)))
+        val conn=URL(AiConfig.endpoint(context)+"/agent").openConnection() as HttpURLConnection
+        connection=conn
+        try {
+            conn.requestMethod="POST"; conn.connectTimeout=6000; conn.readTimeout=120000; conn.instanceFollowRedirects=false
+            conn.setRequestProperty("Content-Type","application/json"); conn.setRequestProperty("Authorization","Bearer $token"); conn.doOutput=true
+            conn.outputStream.use { it.write(payload.put("provider",AiConfig.provider(context)).toString().toByteArray()) }
+            if(conn.responseCode!=200) return conn.responseCode to null
+            return 200 to JSONObject(conn.inputStream.bufferedReader().use { it.readText().take(16000) })
+        } finally { conn.disconnect(); if(connection===conn) connection=null }
+    }
+    private fun turn(code:Int,result:JSONObject?,screen:Guide.Screen?,apps:Map<String,String>):AgentTurn {
+        if(code==429) return AgentTurn("","busy",Reply("I’m finishing the previous screen check. I’ll continue shortly.",retry=true))
+        if(code!=200 || result==null) return AgentTurn("","error",failure(code))
+        val session=result.optString("session").take(64)
+        val tool=result.optString("tool")
+        val args=result.optJSONObject("args") ?: JSONObject()
+        return when(tool) {
+            "open_app" -> {
+                val app=args.optString("app_package").takeIf { it.isEmpty() || it in apps } ?: ""
+                val website=args.optString("website","none").takeIf { it in listOf("none","sbb","swiss","search") } ?: "none"
+                val summary=args.optString("summary").take(900)
+                AgentTurn(session,tool,Reply(summary),LaunchPlan(app,website,args.optString("desired_result").take(250)),summary)
+            }
+            "show_step","ask_user","finish" -> AgentTurn(session,tool,if(screen!=null) parseReply(args,screen) else Reply(args.optString("answer").take(650),status="needs_answer",action="clarify"))
+            else -> AgentTurn(session,"none",Reply(""))
+        }
+    }
+    /** Starts a task away from its app: the agent plans milestones and answers with open_app or ask_user. */
+    fun agentStart(goal:String,apps:Map<String,String>,dialogue:List<String>):AgentTurn {
+        val event=JSONObject().put("type","start").put("goal",goal.take(500)).put("conversation",JSONArray(dialogue.takeLast(12)))
+            .put("apps",JSONArray(apps.entries.take(60).map { JSONObject().put("package",it.key).put("name",it.value.take(80)) }))
+        val (code,result)=postAgent(JSONObject().put("event",event))
+        return turn(code,result,null,apps)
+    }
+    /**
+     * One agent turn on the current screen. [event] is "screen", "user_message" (with [message])
+     * or "tool_result" (with [outcome]). Without a session, or when it expired, the task restarts
+     * on this screen with the same goal.
+     */
+    fun agentStep(session:String,event:String,screen:Guide.Screen,goal:String,history:List<String>,checkpoint:String,dialogue:List<String>,requests:List<String>,apps:Map<String,String>,outcome:String="",message:String=""):AgentTurn {
+        if(AiConfig.token(context).isEmpty()) return AgentTurn("","error",Reply("AI is not connected yet. Run Start Amelivo on your computer, then connect your phone."))
+        fun payload(e:JSONObject,id:String)=screenPayload(screen,goal,history,true,event=="tool_result",checkpoint,dialogue,requests,goal).put("session",id).put("event",e)
+        val restart=JSONObject().put("type","start").put("goal",goal.take(500)).put("on_current_screen",true)
+        val first=if(session.isEmpty()) restart else JSONObject().put("type",event).apply {
+            if(outcome.isNotEmpty()) put("outcome",outcome)
+            if(message.isNotEmpty()) put("message",message.take(500))
+        }
+        var (code,result)=postAgent(payload(first,session))
+        if(code==410) { val again=postAgent(payload(restart,"")); code=again.first; result=again.second }
+        return turn(code,result,screen,apps)
+    }
+    fun agentEnd(session:String) { if(session.isNotEmpty()) try { postAgent(JSONObject().put("session",session).put("event",JSONObject().put("type","end"))) } catch(_:Exception) {} }
 }
