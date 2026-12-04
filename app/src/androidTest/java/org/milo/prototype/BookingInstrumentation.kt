@@ -71,7 +71,7 @@ class BookingInstrumentation:Instrumentation() {
             if(click("Allow this app")) tap("Allow for this session"); tap("More"); tap("Ask a question")
             val field=nodes().first { it.className?.toString()=="android.widget.EditText" }
             field.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"How can I change brightness?") })
-            tap("Review question"); tap("Send question")
+            tap("Continue"); tap("Send question")
             await(120000) { text("AI guidance · check before you tap") && nodes().any { it.packageName?.toString()==Guide.PACKAGE && it.text?.toString()?.contains("brightness",true)==true } }
             check(true,"Real model guided the external Android Settings screen")
             val before=cardBounds()
@@ -83,12 +83,12 @@ class BookingInstrumentation:Instrumentation() {
             touch(android.view.MotionEvent.ACTION_MOVE,start+80,rect.exactCenterY()-180)
             touch(android.view.MotionEvent.ACTION_UP,start+140,rect.exactCenterY()-180); pause()
             val moved=cardBounds(); check(moved.top<before.top-100,"Dragging the guidance card moved it upward instead of snapping to the bottom")
-            tap("Smaller"); val small=cardBounds()
+            tap("More"); tap("Smaller"); val small=cardBounds()
             check(small.width()<moved.width() && small.height()<moved.height(),"Smaller reduced the card while keeping guidance visible")
             runOnMainSync { AmelivoService.instance?.refreshOverlay() }; pause()
             check(kotlin.math.abs(cardBounds().top-small.top)<15,"Moved card position survived a guidance refresh")
             ui.takeScreenshot()?.let { bitmap -> java.io.File(targetContext.externalCacheDir,"amelivo-movable.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }; bitmap.recycle() }
-            tap("Bigger")
+            tap("More"); tap("Bigger")
             tap("Stop assistance"); check(AmelivoService.instance?.active!=true,"Stop ended screen reading and removed the overlays")
             targetContext.startActivity(Intent(targetContext,VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("test",true)); pause()
             SystemClock.sleep(2000); tap("Hear a voice sample")

@@ -29,7 +29,7 @@ class LiveInstrumentation:Instrumentation() {
             tap("Ask a question")
             val field=nodes().first { it.className?.toString()=="android.widget.EditText" }
             field.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"How do I change brightness?") })
-            tap("Review question"); tap("Send question")
+            tap("Continue"); tap("Send question")
             val before=liveScreen()
             for(attempt in 0 until 90) {
                 val texts=nodes().mapNotNull { it.text?.toString() }

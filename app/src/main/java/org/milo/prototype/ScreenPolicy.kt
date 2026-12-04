@@ -2,6 +2,11 @@ package org.milo.prototype
 
 /** Protect credential fields while leaving ordinary booking/navigation labels readable. */
 object ScreenPolicy {
+    const val SEARCH_QUERY_EDITOR = "Edit search query"
+
+    fun isSearchQueryEditor(resourceId:String?):Boolean =
+        resourceId == "com.google.android.googlequicksearchbox:id/googleapp_srp_search_box"
+
     private val forbiddenPackages=listOf("bank","wallet","finance","payment","password","authenticator","health","medical","whatsapp","telegram","messaging","messenger","gmail","outlook","threema","signal","facebook.orca","protonmail")
     private val sensitive=Regex("(?i)\\b(password|passcode|passkey|pin code|card number|security code|cvv|iban|banking|bank account|medical|patient|diagnosis|inbox|private message|mot de passe|passwort|numéro de carte|kartennummer)\\b")
     fun blockedPackage(pkg:String)=forbiddenPackages.any { pkg.lowercase().contains(it) } || pkg in setOf("com.google.android.gm","org.thoughtcrime.securesms","com.android.systemui","com.android.permissioncontroller","com.google.android.permissioncontroller")

@@ -1,95 +1,105 @@
-# Amelivo · AI Product Management
+# Amelivo · Android AI guide
 
-Amelivo is a university course project exploring a friendly Android AI assistant for older adults. It explains the next phone action, highlights visible buttons/fields, and remembers the conversation during a session. The user makes every tap. Its normal interface has no practice pages or research/testing commands.
+Amelivo is a university course project that helps older adults use Android apps. Tell it what you want to do, such as “Make the text bigger.” It reads the current screen, suggests one step, and highlights the control when it can locate it. You perform the taps, typing, and gestures yourself.
 
-**Status: course preview, not a finished production assistant.** Automatic app opening and a two-step highlighted Maps flow passed in the emulator. Longer tasks still sometimes stall with the local model. Do not rely on it for purchases, payments, medical decisions or urgent tasks.
+This README describes the **`agent-state` branch**. It introduces Agent mode, which remembers the task and checks what changed after each step. The [v0.4.0 release](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/tag/v0.4.0) is an older build. Build this branch from source to try Agent mode.
 
-## Download the APK
+## How Agent mode works
 
-- [Download Amelivo v0.4.0 APK](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/download/v0.4.0/Amelivo-v0.4.0.apk)
-- [Release page and checksums](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/tag/v0.4.0)
+```text
+Android App → Python gateway on your computer → Ollama or Agnes
+            ← one verified suggestion or a question ←
+```
 
-The repository and downloads are **private**: sign in with an invited GitHub account. Open the downloaded APK on Android and allow installation from that source only if you trust this course project. Minimum Android version: Android 9 (API 28). This is a debug-signed development APK, not a Play Store release.
+The **gateway** is the local Python service listening on port `8765`. The Android app sends it the task goal and the text, controls, and state it can read through Android Accessibility. The gateway stores task progress in memory and requests model guidance when needed. With Ollama, inference runs on your computer. With Agnes, the gateway calls the remote API.
 
-**Installing the APK alone does not provide AI answers.** The model runs on a connected computer, not inside the APK. The local setup needs no paid API key. Keep the computer awake and the USB/emulator connection active.
+1. **Start a task.** The Agent works from the current screen when possible. If it proposes opening an app or site, it shows a plan first. You tap **Let’s begin** to open it.
+2. **Follow one step.** The Agent gives an instruction, asks a question, or suggests another route. The app highlights a target when it can locate it.
+3. **Check the result.** A screen change or **I did it** triggers another read. For a relative slider adjustment such as “Make the text bigger,” the gateway can compare the earlier and current positions. If the slider temporarily disappears, the Agent keeps the earlier value for the next check. For other tasks, the gateway checks the model’s suggested action and cited screen evidence.
 
-## Set up on another computer
+**Settings → Agent mode (beta)** is on by default. Guided tasks in this mode use the gateway’s `/agent` endpoint. Turning it off uses the earlier `/plan` and `/ask` flow. Agent sessions are kept in gateway memory and expire after 30 minutes of inactivity.
 
-The tested setup is macOS with Android Studio, Android SDK platform-tools, Python 3 and [Ollama](https://ollama.com/). Clone this private repository or download and extract its source ZIP after accepting your invitation.
+Amelivo shares accessibility text and control state. It does not send screenshots or raw editable-field values to the model. It previews what will be shared when you submit a task or question. During an active task, it also shares permitted screen updates to check progress. **Stop** ends the help session.
 
-```sh
-git clone https://github.com/Yassinekouch/Amelivo-AI-Product-Management.git
-cd Amelivo-AI-Product-Management
+## Run this branch on Windows
+
+You need Python 3.10 or newer, Android Studio with SDK 37 and Android SDK Platform-Tools, the project’s Gradle daemon toolchain (JDK 25), and a running Android emulator or USB-debugging device. The app supports Android 9 and later. The Agent tests described below used an Android 35 emulator.
+
+From a clone of the repository, run these commands in PowerShell:
+
+```powershell
+git switch agent-state
+
+# Use the actual SDK Location shown in Android Studio's SDK Manager.
+$env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
+$env:ANDROID_HOME = $env:ANDROID_SDK_ROOT
+$adb = Join-Path $env:ANDROID_SDK_ROOT 'platform-tools\adb.exe'
+& $adb devices
+.\gradlew.bat :app:assembleDebug
+```
+
+Once your emulator or phone appears as `device`, choose a model provider:
+
+**Agnes remote API** — enter your key at the masked prompt:
+
+```powershell
+$env:AMELIVO_PROVIDER = 'agnes'
+$env:AMELIVO_MODEL = 'agnes-2.5-flash'
+$env:AGNES_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Agnes API key' -AsSecureString)).Password
+try {
+    python tools\start_milo.py --switch-provider
+} finally {
+    Remove-Item Env:AGNES_API_KEY
+}
+```
+
+**Ollama local model** — install [Ollama](https://ollama.com/) on your computer and download the model:
+
+```powershell
 ollama pull qwen2.5:7b
+$env:AMELIVO_PROVIDER = 'ollama'
+$env:AMELIVO_MODEL = 'qwen2.5:7b'
+python tools\start_milo.py --switch-provider
 ```
 
-The model is a separate multi-gigabyte download. Response speed depends on the computer. Start an emulator in Android Studio, or connect an unlocked Android phone with USB debugging enabled and approve the computer on the phone. Check that `adb devices` lists the device.
+The launcher installs `app/build/outputs/apk/debug/app-debug.apk`, forwards port `8765` over ADB, pairs the app and opens it. Keep the gateway and device connection running while you use AI guidance. The API key stays on the computer. Keep the pairing configuration in `.local/` private.
 
-Download the APK above and run:
+On macOS or Linux, use `./gradlew :app:assembleDebug` and `python3 tools/start_milo.py`. Set `ANDROID_SDK_ROOT` to your SDK location and configure the same provider variables in your shell.
+
+## Start a task
+
+1. Open Amelivo and tap **Start help**. On first use, follow the prompt to enable Amelivo in Android Accessibility settings and agree to screen sharing.
+2. Open the app you want help with, or enter your goal in Amelivo. Tap **Continue**, review the request, then tap **Start guided task**.
+3. Follow the help card. Tap **I did it** to check an action, **Check screen** to read again, or **Reply** when Amelivo asks a question. Tap **Stop** to end assistance.
+
+## What has been tested
+
+The gateway suite has **87 passing tests** that run without a model or API key:
 
 ```sh
-python3 tools/start_milo.py --apk /absolute/path/to/Amelivo-v0.4.0.apk
+python -m unittest discover -s server
 ```
 
-Alternatively, put the downloaded file at `downloads/Amelivo-v0.4.0.apk` inside this project and double-click **Start Amelivo.command** on macOS. The launcher installs the APK, starts local AI, forwards port 8765 over the authorized device connection, pairs the app and opens it. Its private `.local/` token files must never be shared.
+Five automated end-to-end scenarios ran on Android 35 with Agnes and gateway 54:
 
-Set `ANDROID_SDK_ROOT` to your Android SDK folder if it differs from the default macOS location. Linux/Windows users must set that variable and use the Python launcher; the `.command` shortcut is macOS-only. Other desktop platforms have not been verified.
+| Scenario | Result |
+|---|---|
+| Increase Android font size | **Passed.** Confirming without changing the value left the task open. A real slider drag changed Android’s font scale and the Agent reported completion. |
+| Lower Android media volume | **Passed.** The Agent retained the earlier value while the slider was out of view and verified the decrease. |
+| View train details from an already-filled route | **Passed** on the controlled train page in Chrome. |
+| Save a calendar draft | **Passed** on the controlled calendar page in Chrome. The Agent waited for the save confirmation. |
+| Change the destination from Zurich to Bern | **Failed** on the controlled train page. The route changed to Bern, but the Agent asked the user to enter Bern again. |
 
-## Build and test from source
+The Chrome scenarios exercise real Android accessibility, user interactions, gateway requests and live model responses against test pages. Official SBB and native Google Calendar flows remain unverified on this branch.
 
-Open the repository root in Android Studio and synchronize Gradle. This project uses Android SDK 37 and the configured JDK 25 daemon toolchain; Android Studio generates machine-specific SDK settings, which are not checked in.
+[Test commands and fixtures](docs/DEVELOPMENT.md) · [Historical verification](docs/VERIFICATION.md)
 
-```sh
-./gradlew :app:assembleDebug :app:testDebugUnitTest
-python3 -m unittest discover -s server -p 'test_*.py'
-```
+## Where to look in the code
 
-On Windows use `gradlew.bat`. The APK is produced at `app/build/outputs/apk/debug/app-debug.apk`. Gateway unit tests use mocked inference and need no API key/model. The latest automated checks passed: 20 Android unit tests and 54 gateway tests. Separate live UI/model checks can change emulator state; consult the verification notes before running or citing them. The full Maps task with the final simplified retry was interrupted when work paused, not validated to completion.
-
-## Share with group members
-
-The owner can invite members through **Settings → Collaborators → Add people**. Members must accept the invitation to access source and APK downloads. Use Issues for feedback, describing the device, request and failed step without uploading credentials or private screen captures.
-
-Local credentials, machine settings, build caches, duplicate presentation copies and raw local test captures are excluded from Git. Historical presentation files are coursework evidence, not proof of the current build's full-task reliability.
-
-## Start using Amelivo
-
-1. Start the emulator, or connect an unlocked Android phone with approved USB debugging.
-2. Double-click **Start Amelivo.command** on this Mac. It installs Amelivo and connects the local AI.
-3. Once, choose **Start Amelivo → Open Android settings**, select Amelivo and enable **Amelivo shortcut → Accessibility button**. Some phones also show **Use Amelivo**.
-4. Choose **Start assistance → Agree and start** the first time, or tap the pinned Amelivo button and agree there. Later, tap the pinned face from any app to start help without entering Amelivo. During a session it reopens the help card without resetting your goal. Android access stays ready after Stop; reading does not start silently in the background.
-5. Choose **Book a train ticket**, **Book a flight**, or **Use my phone**. Travel choices open the actual SBB/SWISS websites in your browser. You can also open another app yourself.
-6. Use **Tell me your goal → Start guided task** (or the pinned button's task entry) for a short overview and remembered screen-by-screen help. AI selects a supported installed app or website; the overview shows the destination. Tap **Let’s begin** to open it automatically. Website search queries are shown before opening. Instructions name the verified button or field and show a gold outline. **I did it** confirms your step without sharing field values and checks the full goal. If completion has visible supporting evidence, Amelivo briefly says All done, closes assistance and stops reading automatically; the pinned face remains ready. Otherwise it gives the next step. **Speak** and **More → Ask a question** add information; **That didn’t work · Try another way** requests a different route. Reviewed conversation stays in RAM until assistance stops; this is not permanent memory or a guarantee of arbitrary-app task completion.
-7. Follow the short instruction and make the tap yourself. The gold outline can mark a visible control. Drag Amelivo’s name or face to move the card. **Smaller** keeps the recommendation visible in a narrower card; **Bigger** restores the controls. Its position stays where you put it. Hide the card for more space; More → Move help to the bottom resets its position.
-8. **Stop assistance** ends screen sharing across all apps.
-
-Amelivo remains with you when you open the browser or change apps. Editable values and password nodes are omitted; ordinary sign-in, booking and payment navigation labels do not pause the whole session. Banking, messaging and health apps remain private. **More → Keep this app private** excludes an app for the rest of the session.
-
-## Comfortable and personal
-
-**Settings & voice** offers larger text, a still companion, Android voice settings, AI connection and privacy information. Gentle animation respects Android's disabled-animation preference. Spoken questions are transcribed and reviewed before sending. On-device recognition is preferred; Android online speech input requires a separate choice when needed. Answers use an offline English TTS voice, with repeat, mute and speed under More.
-
-AI can make mistakes. You choose dates, review amounts and terms, and make all taps yourself, including any final booking/payment. Amelivo never enters details, submits a booking or charges a card.
-
-## AI connection
-
-**Keep the Mac awake and USB connected.** The prepared setup uses the free local Ollama qwen2.5:7b model on this computer. No paid API key is needed. The model is not embedded in the phone APK. The launcher pairs the app securely over USB/emulator forwarding; no public network server is opened.
-
-Before each ordinary request, the app shows the question and screen labels sent to your connected AI. No screenshots, audio recordings or request-content logs are saved. Common contact/long-number patterns are redacted. These safeguards are heuristic, so inspect the preview and keep private information to yourself.
-
-## Files
-
-- `app/`: Android assistant, screen overlay, voice, privacy filtering and tests.
-- `server/`: local AI gateway, prompts, response checks and model tests.
-- `tools/`: device connection launcher and presentation-video tooling.
-- `travel-demo/`: independent fictional booking app/site; no real tickets or charges.
-- `presentation-assets/`: presentation video, screenshots and narration notes.
-- `docs/`: research, development and verification history. Older reports describe older builds.
-
-- Installable assistant: `app/build/outputs/apk/debug/app-debug.apk`
-- [Current verification](docs/VERIFICATION.md)
-- [Development and external presentation setup](docs/DEVELOPMENT.md)
-
-The separate Daytrip Travel application and local booking website remain available for external presentation/verification. They are not inside Amelivo and are not part of its normal installation or home screen. Their payments are simulated and tickets are not valid for travel.
-
-Real browser/app interfaces may expose incomplete accessibility content. Actual CFF and airline purchase flows, physical-phone speech and older-adult acceptance require checks on the intended device. The original app ID `org.milo.prototype` is retained for installation compatibility; the displayed app name is Amelivo.
+| Path | Role |
+|---|---|
+| [`app/`](app/) | Android UI, Accessibility service, help overlay and emulator tests. |
+| [`server/agent.py`](server/agent.py) | Agent session, task events, state comparison and next-step decisions. |
+| [`server/milo_server.py`](server/milo_server.py) | Local gateway endpoints, model calls and response validation. |
+| [`tools/start_milo.py`](tools/start_milo.py) | Starts the gateway, installs the APK and pairs the device. |
+| [`travel-demo/`](travel-demo/) | Separate fictional booking demo used for earlier tests. |

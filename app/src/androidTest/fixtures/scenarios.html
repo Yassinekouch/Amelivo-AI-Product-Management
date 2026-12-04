@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amelivo test scenarios</title>
+<style>body{font:20px system-ui;margin:24px} label, input, button {display:block;margin-block:12px} input,button{font:inherit;padding:9px}</style>
+<main id="scenario"></main>
+<script>
+  const scenario = document.getElementById("scenario");
+  if (location.search === "?calendar") {
+    scenario.innerHTML = '<h1>Calendar draft</h1><label for="title">Event title</label><input id="title" placeholder="Event title"><p>10:00 AM</p><button id="save">Save</button>';
+    document.getElementById("save").onclick = () => {
+      const name = document.getElementById("title").value.trim();
+      if (!name) return;
+      scenario.replaceChildren();
+      const result = document.createElement("h1");
+      result.textContent = "Event saved: " + name;
+      const time = document.createElement("p");
+      time.textContent = "10:00 AM";
+      scenario.append(result, time);
+    };
+  } else {
+    scenario.innerHTML = '<h1>Train connections</h1><label for="from">From</label><input id="from" value="Lausanne" placeholder="From"><label for="to">To</label><input id="to" value="Zurich" placeholder="To"><p id="route"></p><p>19:04 departure</p><button id="train">View direct train</button>';
+    const from = document.getElementById("from"), to = document.getElementById("to");
+    const route = () => from.value.trim() + " to " + to.value.trim();
+    const update = () => document.getElementById("route").textContent = route();
+    from.oninput = to.oninput = update;
+    update();
+    document.getElementById("train").onclick = () => {
+      const result = document.createElement("h1");
+      result.textContent = "Direct train details: " + route();
+      const time = document.createElement("p");
+      time.textContent = "19:04 departure";
+      scenario.replaceChildren(result, time);
+    };
+  }
+</script>
+</html>
