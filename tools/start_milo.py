@@ -11,7 +11,7 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
-GATEWAY_VERSION = 55
+GATEWAY_VERSION = 56
 parser=argparse.ArgumentParser(description="Connect Amelivo to an AI gateway and an authorized Android device.")
 parser.add_argument("--apk",type=Path,help="Path to the downloaded Amelivo APK (or build the app locally).")
 parser.add_argument("--server-only",action="store_true")

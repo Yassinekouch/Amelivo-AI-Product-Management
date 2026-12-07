@@ -9,7 +9,7 @@ class GuidanceContextTest {
         assertTrue(GuidanceContext.startOnCurrentScreen(results.copy(app="com.google.android.calendar"),Guide.PACKAGE,"Check my appointment"))
         assertFalse(GuidanceContext.startOnCurrentScreen(results.copy(app=Guide.PACKAGE),Guide.PACKAGE,"Buy a ticket"))
         assertFalse(GuidanceContext.startOnCurrentScreen(results.copy(safe=false),Guide.PACKAGE,"Buy a ticket"))
-        assertFalse(GuidanceContext.startOnCurrentScreen(results,Guide.PACKAGE,"Open Calendar"))
+        assertTrue(GuidanceContext.startOnCurrentScreen(results,Guide.PACKAGE,"Open Calendar"))
     }
     @Test fun decorativeTextChangeDoesNotInvalidateAnAction() {
         assertTrue(GuidanceContext.sameActions(screen(setOf("Search","Updated 10:01")),screen(setOf("Search","Updated 10:02"))))

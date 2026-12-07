@@ -145,6 +145,45 @@ internal object SharingUi {
         .content(disclosure(context,"What you share",information(context,sections,includeRequest=false),resource=R.drawable.ic_share,soft=true))
         .content(privacyLine(context))
 
+    fun launch(context:Context,goal:String,app:App?,website:String?,summary:String,sections:List<Section>?):Ui.Sheet {
+        val task=LinearLayout(context).apply {
+            gravity=Gravity.CENTER_VERTICAL
+            background=Ui.bg(Ui.cream,Ui.dp(context,18).toFloat())
+            setPadding(Ui.dp(context,14),Ui.dp(context,14),Ui.dp(context,14),Ui.dp(context,14))
+            addView(Ui.icon(context,R.drawable.ic_task,36),LinearLayout.LayoutParams(Ui.dp(context,36),Ui.dp(context,36)).apply { marginEnd=Ui.dp(context,12) })
+            addView(column(context).apply {
+                addView(Ui.mutedText(context,"Your goal",15f).apply { setPadding(0,0,0,Ui.dp(context,4)) })
+                addView(Ui.text(context,goal,21f,true).apply { setPadding(0,0,0,0) })
+            },LinearLayout.LayoutParams(0,-2,1f))
+        }
+        val destination=column(context).apply {
+            addView(heading(context,if(app!=null || website!=null) "First, we’ll open" else "Next"))
+            when {
+                website!=null -> addView(LinearLayout(context).apply {
+                    gravity=Gravity.CENTER_VERTICAL
+                    addView(Ui.icon(context,R.drawable.ic_screen,32),LinearLayout.LayoutParams(Ui.dp(context,32),Ui.dp(context,32)).apply { marginEnd=Ui.dp(context,10) })
+                    addView(Ui.text(context,website,19f,true),LinearLayout.LayoutParams(0,-2,1f))
+                })
+                app!=null -> addView(appCard(context,app))
+                else -> addView(Ui.text(context,"Open the app you want help with.",18f))
+            }
+        }
+        val details=column(context).apply {
+            if(summary.isNotBlank()) {
+                addView(heading(context,"The plan"))
+                addView(Ui.text(context,summary,18f))
+            }
+            addView(heading(context,"Shared for this step"))
+            if(sections!=null) addView(information(context,sections,includeRequest=false))
+            else addView(Ui.mutedText(context,"Sharing has not been confirmed for this step.",16f))
+        }
+        return Ui.sheet(context,"Let’s get started",null,true)
+            .content(task)
+            .content(destination)
+            .content(Ui.mutedText(context,"You tap. I guide you.",17f))
+            .content(disclosure(context,"Plan & sharing",details,resource=R.drawable.ic_share))
+    }
+
     fun receipt(context:Context,sections:List<Section>?,checking:Boolean=false):Ui.Sheet {
         val sheet=Ui.sheet(context,"Shared for this step",null,true)
         return if(sections==null) sheet.content(Ui.text(context,
@@ -158,10 +197,20 @@ internal object SharingUi {
     fun step(context:Context,sections:List<Section>?,checking:Boolean,open:()->Unit):View {
         val apps=sections.orEmpty().flatMap { it.apps }.distinctBy { it.packageName }
         val preview=sections.orEmpty().firstOrNull { it.title=="Buttons and settings" }?.lines?.firstOrNull { it.endsWith("%") }
-            ?: sections.orEmpty().firstOrNull { it.title=="Words on your screen" }?.lines?.firstOrNull()
         val summary=listOfNotNull(when { apps.size==1 -> appName(context,apps.first()); apps.size>1 -> "${apps.size} apps"; else -> null },preview?.take(48)).joinToString(" · ")
-        val title=when { checking -> "Checking this step…"; sections!=null -> "Shared for this step"; else -> "Sharing not confirmed" }
-        return Ui.actionCard(context,title,summary.takeIf { !checking && it.isNotBlank() },resource=R.drawable.ic_share,action=open).apply {
+        // Sharing is a disclosure, not another progress indicator.
+        val title=when { checking -> "What’s being shared"; sections!=null -> "Shared this step"; else -> "Sharing details" }
+        return Ui.actionCard(context,title,summary.takeIf { !checking && it.isNotBlank() },resource=R.drawable.ic_share,soft=false,action=open).apply {
+            minimumHeight=Ui.dp(context,48)
+            setPadding(Ui.dp(context,10),Ui.dp(context,6),Ui.dp(context,10),Ui.dp(context,6))
+            val icon=getChildAt(0)
+            icon.layoutParams=(icon.layoutParams as LinearLayout.LayoutParams).apply { width=Ui.dp(context,28); height=Ui.dp(context,28) }
+            val words=getChildAt(1) as LinearLayout
+            (words.getChildAt(0) as TextView).apply {
+                textSize=16f*Ui.scale(context); setTextColor(Ui.muted); typeface=Ui.medium
+                maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
+            }
+            (getChildAt(childCount-1) as TextView).setTextColor(Ui.muted)
             contentDescription=listOf(title,summary).filter(String::isNotBlank).joinToString(", ")+", show details"
         }
     }
@@ -176,6 +225,8 @@ internal object SharingUi {
         val apps=event.optJSONArray("apps") ?: payload.optJSONArray("apps")
         val positions=payload.optJSONObject("slider_positions")
         val settings=positions?.keys()?.asSequence()?.map { "$it: ${positions.getInt(it)}%" }?.toList().orEmpty()
+        val axes=payload.optJSONObject("slider_axes")
+        val directions=axes?.keys()?.asSequence()?.map { "$it: ${axes.getString(it)} slider" }?.toList().orEmpty()
         val adjustment=payload.optJSONObject("slider_check")?.let {
             listOf("${it.getString("target")}: ${it.getInt("before")}% → ${it.getInt("after")}%")
         }.orEmpty()
@@ -194,7 +245,7 @@ internal object SharingUi {
             Section("👁","Words on your screen",payload.lines("labels")),
             Section("📱","App",emptyList(),if(appNames.isEmpty()) "The app this page belongs to." else "Apps included to help choose where to start.",
                 (listOf(payload.words("package")).filter(String::isNotBlank).map { App(it) }+appNames).distinctBy { it.packageName }),
-            Section("🔘","Buttons and settings",(payload.lines("controls")+payload.lines("fields")+payload.lines("sliders")+settings).distinct(),
+            Section("🔘","Buttons and settings",(payload.lines("controls")+payload.lines("fields")+payload.lines("sliders")+settings+directions).distinct(),
                 "Percentages show a slider’s position."),
             Section("🧭","Your steps and changes",progress.filter(String::isNotBlank),
                 "Earlier steps and observed changes included to check progress."),

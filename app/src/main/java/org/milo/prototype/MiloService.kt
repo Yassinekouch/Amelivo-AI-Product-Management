@@ -20,7 +20,7 @@ class AmelivoService : AccessibilityService() {
     companion object {
         private var connection=java.lang.ref.WeakReference<AmelivoService>(null)
         var instance:AmelivoService?
-            get()=connection.get()
+            get()=connection.get()?.takeIf { it.serviceInfo!=null }
             private set(value) { connection=java.lang.ref.WeakReference(value) }
     }
     var active = false; private set
@@ -28,8 +28,14 @@ class AmelivoService : AccessibilityService() {
     private val pinnedButton=object:AccessibilityButtonController.AccessibilityButtonCallback() {
         override fun onClicked(controller:AccessibilityButtonController) { openPinnedHelp() }
     }
-    private var overlay: LinearLayout?=null
+    private var overlay: View?=null
     private lateinit var wm: WindowManager
+    private fun connectOverlayWindow() {
+        check(serviceInfo!=null) { "Screen help is not connected" }
+        // AccessibilityService owns this manager and updates its overlay token on
+        // every binding. Replacing it bypasses that lifecycle and can leave a null token.
+        wm=super.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    }
     private var panel=false
     private var compact=false
     private var overlayPositioned=false
@@ -67,13 +73,14 @@ class AmelivoService : AccessibilityService() {
         .take(60).associate { it.activityInfo.packageName to it.loadLabel(packageManager).toString().take(80) }
     private data class SliderBaseline(val app:String,val label:String,val position:Int)
     private var sliderBaseline:SliderBaseline?=null
-    fun setGoal(goal:String) { endAgent(); requestVersion++; ai?.cancel(); stepShared=null; busy=false; answerSource=""; nextAction=""; targetLabel=""; userGoal=goal.take(300); taskCheckpoint=""; taskHistory.clear(); confirmedFieldKeys.clear(); lastWritingKey=null; sliderBaseline=null; taskActive=false; finishingTask=false; overviewPending=false; awaitingLaunch=false; launchRecovery=null; guidedScreen=null }
+    fun setGoal(goal:String) { endAgent(); requestVersion++; ai?.cancel(); stepShared=null; lastActionTarget=""; lastActionApp=""; busy=false; answerSource=""; nextAction=""; targetLabel=""; userGoal=goal.take(300); taskCheckpoint=""; taskHistory.clear(); confirmedFieldKeys.clear(); lastWritingKey=null; sliderBaseline=null; taskActive=false; finishingTask=false; overviewPending=false; awaitingLaunch=false; launchRecovery=null; guidedScreen=null }
     fun askTask(initialGoal:String="") {
         if(initialGoal.isBlank()) compose(newTask=true)
         else review(initialGoal,newTask=true)
     }
     private fun startTask(goal:String) {
         setGoal(goal); taskActive=true; panel=true; more=false
+        agentApps=launcherApps()
         conversation.user(userGoal)
         val current=readScreen()
         if(GuidanceContext.startOnCurrentScreen(current,packageName,userGoal)) {
@@ -113,13 +120,13 @@ class AmelivoService : AccessibilityService() {
         executor.execute {
             client.clearShared()
             val plan=try { client.plan(goal,apps,dialogue) } catch(_:Exception) { null }
-            val reply=try { client.call(Guide.Screen("overview",emptySet(),true,packageName),"OVERVIEW: $goal") } catch(_:Exception) { AiClient.Reply("Open the app or website you want to use. We’ll work through it one step at a time.") }
             val shared=client.lastShared
             handler.post { if(active && taskActive && version==requestVersion) {
                 stepShared=shared
-                taskHistory.add("Overview: "+reply.text.take(190))
-                if(plan?.clarification?.isNotBlank()==true) { overviewPending=false; awaitingLaunch=true; conversation.assistant(plan.clarification); say(plan.clarification); return@post }
-                showLaunchSheet(reply.text,plan,apps,goal) { cancelTaskStart() }
+                if(plan==null) { recoverLaunch("I couldn’t check where to start. Please try again."); return@post }
+                taskHistory.add("Plan: "+plan.summary.take(190))
+                if(plan.clarification.isNotBlank()) { overviewPending=false; awaitingLaunch=true; conversation.assistant(plan.clarification); say(plan.clarification); return@post }
+                showLaunchSheet(plan.summary,plan,apps,goal) { cancelTaskStart() }
             } }
         }
     }
@@ -131,16 +138,14 @@ class AmelivoService : AccessibilityService() {
     }
     /** The plan sheet. Nothing opens until the person taps "Let’s begin". */
     private fun showLaunchSheet(summary:String,plan:AiClient.LaunchPlan?,apps:Map<String,String>,goal:String,cancel:()->Unit) {
-                val destination=when(plan?.website) { "sbb" -> "SBB website"; "swiss" -> "SWISS website"; "search" -> "Google Search: ${plan.result}"; else -> apps[plan?.app] }
-                say(summary)
-                val sheet=Ui.sheet(this,"Here’s the idea",null,true)
-                    .content(Ui.text(this,summary,19f))
-                    .content(SharingUi.sharedDetails(this,stepShared))
-                    .content(Ui.chip(this,"I’ll remember: $goal",Ui.sunSoft,Ui.ink).apply { layoutParams=LinearLayout.LayoutParams(-2,-2).apply { topMargin=Ui.dp(this@AmelivoService,8) } })
-                    .content(Ui.mutedText(this,if(destination!=null) "I’ll open $destination, then guide you on its screen." else "Open your app, and I’ll help with each screen.").apply { setPadding(0,Ui.dp(context,12),0,0) })
-                    .action("Let’s begin",Ui.Style.PRIMARY) {
+                val destination=plan?.url?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it).host } ?: apps[plan?.app]
+                say("Ready when you are.")
+                val website=plan?.url?.takeIf { it.isNotBlank() }?.let { android.net.Uri.parse(it).host }
+                val app=plan?.app?.takeIf { it in apps }?.let { SharingUi.App(it,apps[it].orEmpty()) }
+                val sheet=SharingUi.launch(this,goal,app,website,summary,stepShared)
+                    .action(when { destination==null -> "Let’s begin"; destination.length<=24 -> "Open $destination"; website!=null -> "Open website"; else -> "Open app" },Ui.Style.PRIMARY) {
                         overviewPending=false
-                        val url=when(plan?.website) { "sbb" -> "https://www.sbb.ch/en/"; "swiss" -> "https://www.swiss.com/ch/en/homepage"; "search" -> "https://www.google.com/search?q="+java.net.URLEncoder.encode(plan.result,"UTF-8"); else -> null }
+                        val url=plan?.url?.takeIf { it.isNotBlank() && AiConfig.validLaunchUrl(it) }
                         val intent=if(url!=null) Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)) else plan?.app?.takeIf { it in apps }?.let { packageManager.getLaunchIntentForPackage(it) }
                         if(intent!=null) try { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); say("I’ve opened ${destination ?: "your app"}. Let’s look at the next step.") } catch(_:Exception) { recoverLaunch("I couldn’t open ${destination ?: "the app"}. Open it yourself or try again.") }
                         else if(agentMode()) recoverLaunch("I couldn’t find an app to open. Open the app you want to use or try again.")
@@ -155,6 +160,16 @@ class AmelivoService : AccessibilityService() {
         say("Tell me what you’d like help with whenever you’re ready.")
     }
     private val targetBounds=mutableMapOf<String,Rect>()
+    private val targetProtectionBounds=mutableMapOf<String,Rect>()
+    private var lastActionTarget=""
+    private var lastActionApp=""
+    private fun avoidanceBounds():Rect? {
+        if(!screen.safe || more) return null
+        val label=targetLabel.ifBlank {
+            lastActionTarget.takeIf { taskActive && lastActionApp==screen.app && (busy || nextAction in setOf("clarify","retry")) }.orEmpty()
+        }
+        return (targetProtectionBounds[label] ?: targetBounds[label])?.let { Rect(it) }
+    }
     private var highlight:android.view.View?=null
     private var last="Tap ‘Help me with this screen’ when you want a step."
     private var screen=Guide.Screen("unknown",emptySet(),false)
@@ -213,7 +228,7 @@ class AmelivoService : AccessibilityService() {
                 if(panel || wasSafe != current.safe) refreshOverlay()
             }
             if(overlay!=null && (overlaySpace()!=overlayArea ||
-                current.safe && !busy && !more && targetBounds[targetLabel]!=placedTargetBounds)) refreshOverlay()
+                current.safe && !more && avoidanceBounds()!=placedTargetBounds)) refreshOverlay()
             val waitingForSlider = sliderBaseline?.let { it.app==screen.app && it.label !in screen.sliderPositions } == true
             if(taskActive && !overviewPending && !awaitingLaunch && launchRecovery==null && screen.safe && !busy && !waitingForSlider && SystemClock.elapsedRealtime()-changedAt>=1800 && guidedScreen?.let { sameContent(it,screen) } != true) {
                 sendQuestion(screen,userGoal)
@@ -225,7 +240,8 @@ class AmelivoService : AccessibilityService() {
         }
     }
     override fun onServiceConnected() {
-        instance=this; wm=getSystemService(WindowManager::class.java)
+        connectOverlayWindow()
+        instance=this
         // Android may rebind the service. Binding never starts a session.
         active=false
         accessibilityButtonController.registerAccessibilityButtonCallback(pinnedButton,handler)
@@ -260,8 +276,12 @@ class AmelivoService : AccessibilityService() {
                 if(local!=null) { tts?.voice=local; tts?.setSpeechRate(speed) } else voiceReady=false
             }
         }
-        return try { refreshOverlay(); notification(); handler.post(ticker); true }
-        catch(_:Exception) { stopSession(); false }
+        return try { connectOverlayWindow(); refreshOverlay(); notification(); handler.post(ticker); true }
+        catch(error:Exception) {
+            android.util.Log.e("AmelivoStartup","Assistance could not start",error)
+            stopSession()
+            false
+        }
     }
     override fun onAccessibilityEvent(event:AccessibilityEvent?) {
         if(!active) return
@@ -284,14 +304,15 @@ class AmelivoService : AccessibilityService() {
             val fields=mutableSetOf<String>()
             val sliders=mutableSetOf<String>()
             val sliderPositions=mutableMapOf<String,Int>()
+            val sliderAxes=mutableMapOf<String,String>()
             val confirmed=mutableSetOf<String>()
             val ambiguous=mutableSetOf<String>()
-            targetBounds.clear(); fieldKeys.clear()
+            targetBounds.clear(); targetProtectionBounds.clear(); fieldKeys.clear()
             fun control(value:String,rect:Rect) {
                 if(rect.isEmpty || value in ambiguous) return
                 val previous=targetBounds[value]
-                if(previous!=null && previous!=rect) { ambiguous.add(value); controls.remove(value); fields.remove(value); targetBounds.remove(value) }
-                else { controls.add(value); targetBounds[value]=rect }
+                if(previous!=null && previous!=rect) { ambiguous.add(value); controls.remove(value); fields.remove(value); targetBounds.remove(value); targetProtectionBounds.remove(value) }
+                else { controls.add(value); targetBounds[value]=rect; targetProtectionBounds[value]=Rect(rect) }
             }
             fun visit(node:AccessibilityNodeInfo,depth:Int) {
                 if(depth>30 || visited++>350) return
@@ -342,6 +363,27 @@ class AmelivoService : AccessibilityService() {
                             val r=Rect(); node.getBoundsInScreen(r); control(value,r)
                             if(slider && value in controls) {
                                 sliders.add(value)
+                                // Keep the control's nearby label and explanation visible as well.
+                                // Bounds come from the accessibility hierarchy, not a task caption.
+                                val protected=Rect(r)
+                                node.labeledBy?.let { label ->
+                                    try { val labelRect=Rect(); label.getBoundsInScreen(labelRect); if(!labelRect.isEmpty) protected.union(labelRect) }
+                                    finally { label.recycle() }
+                                }
+                                var ancestor=node.parent
+                                var level=0
+                                while(ancestor!=null && level++<3) {
+                                    val parent=ancestor
+                                    val parentRect=Rect(); parent.getBoundsInScreen(parentRect)
+                                    val nearby=parentRect.contains(r) && parentRect.height()<=Ui.dp(this@AmelivoService,144)
+                                    if(nearby) protected.union(parentRect)
+                                    ancestor=if(nearby) parent.parent else null
+                                    parent.recycle()
+                                }
+                                ancestor?.recycle()
+                                protected.intersect(overlaySpace())
+                                targetProtectionBounds[value]=protected
+                                sliderAxes[value]=when { r.width()>2*r.height() -> "horizontal"; r.height()>2*r.width() -> "vertical"; else -> "unknown" }
                                 node.rangeInfo?.let { range ->
                                     val fraction=(range.current-range.min)/(range.max-range.min)
                                     if(range.max>range.min && fraction.isFinite() && fraction in 0f..1f) {
@@ -377,8 +419,9 @@ class AmelivoService : AccessibilityService() {
             visit(root,0)
             val trustedDemo=pkg==Guide.TRAVEL_PACKAGE && packageManager.checkSignatures(packageName,pkg)==android.content.pm.PackageManager.SIGNATURE_MATCH
             val verifiedPositions=sliderPositions.filterKeys { it in controls }
-            if(pkg==packageName || trustedDemo) return Guide.recognize(pkg,labels).copy(labels=labels,controls=controls,fields=fields,confirmedFields=confirmed.intersect(fields),canScrollForward=canScrollForward,sliders=sliders.intersect(controls),sliderPositions=verifiedPositions)
-            return Guide.Screen(if(labels.isEmpty()) "unknown" else "external",labels,labels.isNotEmpty(),pkg,controls,fields,confirmed.intersect(fields),canScrollForward,sliders.intersect(controls),verifiedPositions)
+            val verifiedAxes=sliderAxes.filterKeys { it in controls }
+            if(pkg==packageName || trustedDemo) return Guide.recognize(pkg,labels).copy(labels=labels,controls=controls,fields=fields,confirmedFields=confirmed.intersect(fields),canScrollForward=canScrollForward,sliders=sliders.intersect(controls),sliderPositions=verifiedPositions,sliderAxes=verifiedAxes)
+            return Guide.Screen(if(labels.isEmpty()) "unknown" else "external",labels,labels.isNotEmpty(),pkg,controls,fields,confirmed.intersect(fields),canScrollForward,sliders.intersect(controls),verifiedPositions,verifiedAxes)
         } finally { root.recycle() }
     }
     fun notification() {
@@ -394,7 +437,7 @@ class AmelivoService : AccessibilityService() {
     fun stopSession() {
         endAgent()
         active=false; finishingTask=false; awaitingLaunch=false; overviewPending=false; launchRecovery=null; nextAction=""; taskCheckpoint=""; sliderBaseline=null; conversation.clear(); handler.removeCallbacksAndMessages(null)
-        requestVersion++; ai?.cancel(); ai=null; stepShared=null; busy=false; allowedApps.clear(); voiceScreen=null; voiceVisible=false
+        requestVersion++; ai?.cancel(); ai=null; stepShared=null; lastActionTarget=""; lastActionApp=""; busy=false; allowedApps.clear(); voiceScreen=null; voiceVisible=false
         demoAi=false; continuous=false; privateApps.clear(); userGoal=""; taskActive=false; taskHistory.clear(); confirmedFieldKeys.clear(); fieldKeys.clear(); lastWritingKey=null; guidedScreen=null; removeHighlight()
         VoiceActivity.current?.endSession()
         Ui.clearSessionControls()
@@ -407,8 +450,8 @@ class AmelivoService : AccessibilityService() {
         // UI/notification/audio, and prevents traversal until the user starts again.
     }
     override fun onInterrupt() { tts?.stop() }
-    override fun onUnbind(intent:Intent?):Boolean { if(active) stopSession(); instance=null; return super.onUnbind(intent) }
-    override fun onDestroy() { accessibilityButtonController.unregisterAccessibilityButtonCallback(pinnedButton); if(active) stopSession(); executor.shutdownNow(); instance=null; super.onDestroy() }
+    override fun onUnbind(intent:Intent?):Boolean { if(active) stopSession(); if(connection.get()===this) instance=null; return super.onUnbind(intent) }
+    override fun onDestroy() { accessibilityButtonController.unregisterAccessibilityButtonCallback(pinnedButton); if(active) stopSession(); executor.shutdownNow(); if(connection.get()===this) instance=null; super.onDestroy() }
     private fun say(message:String) {
         last=message
         if(!muted && voiceReady) { tts?.setSpeechRate(speed); tts?.speak(message,TextToSpeech.QUEUE_FLUSH,null,"guide") }
@@ -470,10 +513,11 @@ class AmelivoService : AccessibilityService() {
             orientation=LinearLayout.VERTICAL; background=Ui.outlined(context,Color.WHITE,28); elevation=Ui.dp(c,10).toFloat()
             setPadding(Ui.dp(c,14),Ui.dp(c,12),Ui.dp(c,14),Ui.dp(c,14))
         }
+        var windowContent:View=box
         val area=overlaySpace()
         overlayArea=area
         val gap=Ui.dp(this,8)
-        placedTargetBounds=targetBounds[targetLabel]?.takeIf { screen.safe && !busy && !more }?.let { Rect(it) }
+        placedTargetBounds=avoidanceBounds()
         val target=placedTargetBounds?.let { Rect(it).apply { inset(-gap,-gap) } }
         val width=if(panel) (area.width()-2*gap).coerceIn(1,Ui.dp(this,if(compact) 300 else 380)) else -2
         val lp=WindowManager.LayoutParams(width,-2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -504,16 +548,16 @@ class AmelivoService : AccessibilityService() {
                     val dy=(event.rawY-downY).toInt()
                     if(kotlin.math.abs(dx)+kotlin.math.abs(dy)>gap) { dragged=true; view.isPressed=false }
                     if(dragged) {
-                        lp.x=(startX+dx).coerceIn(area.left,(area.right-box.width).coerceAtLeast(area.left))
-                        lp.y=(startY+dy).coerceIn(area.top,(area.bottom-box.height).coerceAtLeast(area.top))
+                        lp.x=(startX+dx).coerceIn(area.left,(area.right-windowContent.width).coerceAtLeast(area.left))
+                        lp.y=(startY+dy).coerceIn(area.top,(area.bottom-windowContent.height).coerceAtLeast(area.top))
                         x=lp.x; y=lp.y
-                        wm.updateViewLayout(box,lp)
+                        wm.updateViewLayout(windowContent,lp)
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     view.isPressed=false
-                    if(dragged && target!=null && Rect.intersects(Rect(x,y,x+box.width,y+box.height),target)) refreshOverlay()
+                    if(dragged && target!=null && Rect.intersects(Rect(x,y,x+windowContent.width,y+windowContent.height),target)) refreshOverlay()
                     else if(!dragged && event.action==MotionEvent.ACTION_UP) view.performClick()
                     true
                 }
@@ -532,23 +576,8 @@ class AmelivoService : AccessibilityService() {
             box.addView(Ui.styled(this,"Stop assistance",Ui.Style.DANGER) { stopSession() }.apply { textSize=16f*Ui.scale(context); minHeight=Ui.dp(context,48); setPadding(Ui.dp(context,14),Ui.dp(context,6),Ui.dp(context,14),Ui.dp(context,6)) },
                 LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(c,8) })
         } else {
-            val caption=when {
-                busy || overviewPending -> "Checking…"
-                screen.key=="paused" -> "Screen is private"
-                screen.key=="permission" -> "Permission needed"
-                awaitingLaunch || nextAction=="clarify" -> "A question for you"
-                nextAction=="retry" -> "Couldn’t check the screen"
-                taskActive -> "Next step"
-                else -> "How can I help?"
-            }
-            val (capFill,capInk)=when(caption) {
-                "Checking…", "A question for you" -> Ui.sunSoft to Color.rgb(138,90,0)
-                "Screen is private", "Couldn’t check the screen", "Permission needed" -> Ui.peach to Ui.stopInk
-                else -> Ui.pale to Ui.green
-            }
             val names=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-            names.addView(avatar,LinearLayout.LayoutParams(-2,Ui.dp(c,if(compact) 48 else 34)))
-            if(!compact && !finishingTask) names.addView(Ui.chip(this,caption,capFill,capInk).apply { textSize=13f*Ui.scale(context) },LinearLayout.LayoutParams(-2,-2).apply { marginStart=Ui.dp(c,8); bottomMargin=Ui.dp(c,2) })
+            names.addView(avatar,LinearLayout.LayoutParams(-2,Ui.dp(c,48)))
             head.addView(names,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=Ui.dp(c,6) })
             val headerAction=if(finishingTask) "Close" else "Hide"
             head.addView(Ui.styled(this,headerAction,Ui.Style.SECONDARY) {
@@ -567,14 +596,35 @@ class AmelivoService : AccessibilityService() {
                     bottomMargin=Ui.dp(c,8)
                 })
             }
-            val message=ScrollView(this).apply { isVerticalScrollBarEnabled=true; addView(Ui.text(this@AmelivoService,last,if(compact) 18f else 20f).apply { setPadding(0,Ui.dp(context,2),0,Ui.dp(context,2)) }) }
-            instruction=message
-            bubble.addView(message,LinearLayout.LayoutParams(-1,Ui.dp(this,((if(compact) 64 else 96)*Ui.scale(this)).toInt().coerceAtMost(160))))
-            box.addView(bubble,LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(c,10) })
-            if(taskActive || finishingTask || overviewPending || awaitingLaunch || stepShared!=null) {
-                box.addView(SharingUi.step(this,stepShared,busy || overviewPending && stepShared==null) { showSharedRequest() })
+            val checking=busy || overviewPending
+            if(checking) {
+                bubble.addView(LinearLayout(this).apply {
+                    gravity=Gravity.CENTER_VERTICAL
+                    addView(ProgressBar(c).apply { indeterminateTintList=android.content.res.ColorStateList.valueOf(Ui.primary); importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },
+                        LinearLayout.LayoutParams(Ui.dp(c,22),Ui.dp(c,22)).apply { marginEnd=Ui.dp(c,10) })
+                    addView(Ui.text(c,"Looking at your screen…",18f).apply {
+                        setPadding(0,Ui.dp(c,6),0,Ui.dp(c,6))
+                        accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+                    },LinearLayout.LayoutParams(0,-2,1f))
+                })
             }
-            if(answerSource.isNotBlank() && !compact && !finishingTask) box.addView(Ui.chip(this,answerSource,Color.TRANSPARENT,Ui.muted,if(answerSource.startsWith("AI")) Ui.amber else Ui.green).apply { textSize=13f*Ui.scale(context); setPadding(Ui.dp(context,4),Ui.dp(context,6),0,0) })
+            val message=ScrollView(this).apply {
+                isVerticalScrollBarEnabled=true
+                isScrollbarFadingEnabled=false
+                isVerticalFadingEdgeEnabled=true
+                setFadingEdgeLength(Ui.dp(c,16))
+                addView(Ui.text(this@AmelivoService,if(checking) "" else last,if(compact) 18f else 20f).apply {
+                    setPadding(0,Ui.dp(context,4),0,Ui.dp(context,4))
+                    accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+                })
+                if(checking) visibility=View.GONE
+            }
+            instruction=message
+            val messageWidth=(width-box.paddingLeft-box.paddingRight-bubble.paddingLeft-bubble.paddingRight).coerceAtLeast(1)
+            message.getChildAt(0).measure(MeasureSpec.makeMeasureSpec(messageWidth,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED))
+            val messageLimit=minOf(Ui.dp(this,if(compact) 180 else 240),(area.height()*0.36f).toInt()).coerceAtLeast(Ui.dp(this,44))
+            bubble.addView(message,LinearLayout.LayoutParams(-1,message.getChildAt(0).measuredHeight.coerceIn(Ui.dp(this,44),messageLimit)))
+            box.addView(bubble,LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(c,10) })
             fun main(label:String,run:()->Unit) { box.addView(Ui.button(this,label,true,run).apply { minHeight=Ui.dp(context,if(compact) 54 else 60) }) }
             when {
                 finishingTask -> main("Start another task") { startAnotherTask() }
@@ -590,14 +640,21 @@ class AmelivoService : AccessibilityService() {
                 }
                 else -> main("Ask for help") { if(userGoal.isNotBlank()) review(userGoal) else compose() }
             }
+            if(taskActive || finishingTask || overviewPending || awaitingLaunch || stepShared!=null) {
+                box.addView(SharingUi.step(this,stepShared,checking) { showSharedRequest() })
+            }
             val actions=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
             fun quick(label:String,style:Ui.Style,run:()->Unit) {
-                val button=Ui.styled(this,label,style,run).apply { textSize=17f*Ui.scale(context); minHeight=Ui.dp(context,52); setPadding(Ui.dp(context,6),Ui.dp(context,4),Ui.dp(context,6),Ui.dp(context,4)); if(label=="Stop") contentDescription="Stop assistance" }
+                val button=Ui.styled(this,label,style,run).apply {
+                    textSize=17f*Ui.scale(context); minHeight=Ui.dp(context,52)
+                    setPadding(Ui.dp(context,6),Ui.dp(context,4),Ui.dp(context,6),Ui.dp(context,4))
+                    if(label=="Stop") { contentDescription="Stop assistance"; setTextColor(Ui.stopInk) }
+                }
                 actions.addView(button,LinearLayout.LayoutParams(0,-2,1f).apply { topMargin=Ui.dp(this@AmelivoService,8); if(actions.childCount>0) marginStart=Ui.dp(this@AmelivoService,8) })
             }
             if(!finishingTask) {
                 quick(if(more) "Less" else "More",Ui.Style.SECONDARY) { more=!more; refreshOverlay() }
-                quick("Stop",Ui.Style.DANGER) { stopSession() }
+                quick("Stop",Ui.Style.SECONDARY) { stopSession() }
                 box.addView(actions)
             }
         }
@@ -623,39 +680,49 @@ class AmelivoService : AccessibilityService() {
             scroll.addView(body)
             box.addView(scroll,LinearLayout.LayoutParams(-1,(resources.displayMetrics.heightPixels*0.28).toInt()).apply { topMargin=Ui.dp(c,4) })
         }
+        var constrainedHeight:Int?=null
         fun measureAndPlace():android.graphics.Point? {
-            box.measure(
+            windowContent.measure(
                 MeasureSpec.makeMeasureSpec(if(panel) width else area.width(),if(panel) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST),
-                MeasureSpec.makeMeasureSpec(area.height(),MeasureSpec.AT_MOST)
+                MeasureSpec.makeMeasureSpec(constrainedHeight ?: area.height(),if(constrainedHeight!=null) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST)
             )
-            val preferredX=if(overlayPositioned) x else if(panel && !compact) area.left+gap else area.right-box.measuredWidth-gap
-            val preferredY=if(overlayPositioned) y else area.bottom-box.measuredHeight-gap
-            return OverlayPlacement.find(area,box.measuredWidth,box.measuredHeight,preferredX,preferredY,target)
+            val preferredX=if(overlayPositioned) x else if(panel && !compact) area.left+gap else area.right-windowContent.measuredWidth-gap
+            val preferredY=if(overlayPositioned) y else area.bottom-windowContent.measuredHeight-gap
+            return OverlayPlacement.find(area,windowContent.measuredWidth,windowContent.measuredHeight,preferredX,preferredY,target)
         }
         var position=measureAndPlace()
         if(position==null && target!=null && instruction!=null) {
             val upper=target.top-area.top
             val lower=area.bottom-target.bottom
             val available=maxOf(upper,lower)
-            val body=instruction.layoutParams
-            val shorter=body.height-(box.measuredHeight-available)
-            if(shorter>=Ui.dp(this,44)) {
-                body.height=shorter
-                instruction.layoutParams=body
-                position=measureAndPlace()
-            }
+            // Keep the measured instruction height; shrinking it to make room hid
+            // the actual action halfway through a sentence. Scroll the card instead.
             if(position==null) {
-                panel=false
-                refreshOverlay()
-                return
+                if(!compact) {
+                    compact=true
+                    refreshOverlay()
+                    return
+                }
+                // Keep the instruction available when the target leaves little room.
+                // Only an explicit Hide action should collapse the help panel.
+                if(available>=Ui.dp(this,120)) {
+                    constrainedHeight=available
+                    windowContent=ScrollView(this).apply {
+                        background=box.background
+                        elevation=box.elevation
+                        isVerticalScrollBarEnabled=true
+                        addView(box,android.widget.FrameLayout.LayoutParams(-1,-2))
+                    }
+                    position=measureAndPlace()
+                }
             }
         }
-        val resting=position ?: OverlayPlacement.find(area,box.measuredWidth,box.measuredHeight,x,y,null)!!
+        val resting=position ?: OverlayPlacement.find(area,windowContent.measuredWidth,windowContent.measuredHeight,x,y,null)!!
         x=resting.x; y=resting.y; overlayPositioned=true
         lp.x=x; lp.y=y
-        overlay=box
-        wm.addView(box,lp)
-        if(position!=null && target!=null) showHighlight()
+        overlay=windowContent
+        wm.addView(windowContent,lp)
+        if(position!=null && target!=null && !busy && targetLabel.isNotBlank()) showHighlight()
     }
     private fun voiceOptions() {
         val size=if(compact) "Bigger" else "Smaller"
@@ -708,10 +775,10 @@ class AmelivoService : AccessibilityService() {
     private fun showHighlight() {
         val rect=targetBounds[targetLabel] ?: return
         if(rect.isEmpty || rect.width()<8 || rect.height()<8) return
-        val pad=Ui.dp(this,6)
+        val pad=Ui.dp(this,4)
         val outline=android.view.View(this).apply {
             importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            background=android.graphics.drawable.GradientDrawable().apply { setColor(Color.argb(46,227,155,23)); cornerRadius=Ui.dp(this@AmelivoService,18).toFloat(); setStroke(Ui.dp(this@AmelivoService,4),Ui.amber) }
+            background=android.graphics.drawable.GradientDrawable().apply { setColor(Color.TRANSPARENT); cornerRadius=Ui.dp(this@AmelivoService,12).toFloat(); setStroke(Ui.dp(this@AmelivoService,3),Ui.amber) }
         }
         val p=WindowManager.LayoutParams(rect.width()+pad*2,rect.height()+pad*2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=rect.left-pad; y=rect.top-pad }
         highlight=outline; wm.addView(outline,p)
@@ -812,6 +879,9 @@ class AmelivoService : AccessibilityService() {
             if(startsTask) "" else taskCheckpoint,dialogue,requests,if(startsTask) goal else userGoal,
             beforeAdjustment.takeUnless { agentMode() || startsTask }
         )
+        if(startsTask && !planning && agentMode()) payload.put("event",client.planPayload(goal,launcherApps(),dialogue).apply {
+            remove("provider"); put("type","start"); put("on_current_screen",true)
+        })
         val preview=SharingUi.sections(payload)
         val sheet=SharingUi.review(this,question,preview)
         sheet.action(if(taskActive && !newTask) "Send question" else "Start task",Ui.Style.PRIMARY) {
@@ -879,6 +949,7 @@ class AmelivoService : AccessibilityService() {
                     return@post
                 }
                 targetLabel=answer.target
+                if(answer.target.isNotBlank() && answer.target in snapshot.controls) { lastActionTarget=answer.target; lastActionApp=snapshot.app }
                 if(!useAgent && answer.action=="adjust" && (sliderBaseline?.app!=snapshot.app || sliderBaseline?.label!=answer.target)) {
                     sliderBaseline=snapshot.sliderPositions[answer.target]?.let { SliderBaseline(snapshot.app,answer.target,it) }
                 } else if(answer.action in setOf("tap","write")) sliderBaseline=null

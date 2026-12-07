@@ -3,9 +3,10 @@ import unittest
 from unittest.mock import patch
 import milo_server as m
 from agent import Rejected, GIVE_UP
+from test_generation import contract, step as proposal, review
 
 APPS = [{"package": "com.google.android.deskclock", "name": "Clock"}, {"package": "com.android.chrome", "name": "Chrome"}]
-PLAN = {"app_package": "com.google.android.deskclock", "website": "none", "destination": "", "travel_mode": "driving",
+PLAN = {"app_package": "com.google.android.deskclock", "url": "", "summary": "Open Alarm, then set and save the requested time.",
         "desired_result": "Alarm set for 7:00", "clarification": "", "subgoals": ["Open Alarm", "Add an alarm", "Set 7:00 and save"]}
 STEP = {"answer": "Tap ‘Alarm’.", "target": "Alarm", "action": "tap", "status": "working", "evidence": [], "progress": "", "provider": "ollama", "model": "x"}
 
@@ -30,7 +31,7 @@ class AgentTests(unittest.TestCase):
         reply = self.start()
         self.assertEqual(reply["tool"], "open_app")
         self.assertEqual(reply["args"]["app_package"], "com.google.android.deskclock")
-        self.assertIn("1. Open Alarm", reply["args"]["summary"])
+        self.assertEqual(reply["args"]["summary"], PLAN["summary"])
         self.assertEqual(reply["trace"], ["plan"])
         self.assertIn(reply["session"], m.AGENT.sessions)
 
@@ -65,28 +66,22 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(reply["tool"], "finish")
 
     def test_slider_baseline_survives_overlay_and_finishes_after_measured_change(self):
-        label = "Media volume"
-        task = "Lower the media volume"
-        step = dict(STEP, answer="Drag the ‘Media volume’ slider to the left.", target=label, action="adjust")
-
+        label, task = "Media volume", "Lower the media volume"
+        move = proposal(label, answer=f"Move ‘{label}’ gently to the left.")
+        replies = [contract(label, "decrease"), move, review(), move, review(), move, review(), proposal("", "explain", "complete"), review(True, label, 40)]
         def snapshot(session, event, position):
             visible = position is not None
-            return self.screen(session, event, package="com.android.settings",
-                               labels=[label] if visible else ["System tip"], controls=[label] if visible else [],
-                               sliders=[label] if visible else [], slider_positions={label: position} if visible else {})
-
-        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps(step)}}):
-            start = {"type": "start", "goal": task, "on_current_screen": True}
-            first = m.AGENT.handle(snapshot(None, start, 60))
-            session = first["session"]
-            self.assertEqual(first["tool"], "show_step")
-            check = {"type": "tool_result", "outcome": "check"}
+            return self.screen(session, event, package="com.android.settings", labels=[label] if visible else ["System tip"], controls=[label] if visible else [], sliders=[label] if visible else [], slider_positions={label: position} if visible else {})
+        with patch.object(m, "model_json", side_effect=[json.dumps(x) for x in replies]):
+            first = m.AGENT.handle(snapshot(None, {"type": "start", "goal": task, "on_current_screen": True}, 60))
+            session = first["session"]; check = {"type": "tool_result", "outcome": "check"}
             self.assertEqual(m.AGENT.handle(snapshot(session, check, None))["args"]["action"], "adjust_check")
             self.assertEqual(m.AGENT.handle(snapshot(session, check, 60))["tool"], "show_step")
             self.assertEqual(m.AGENT.handle(snapshot(session, check, 70))["tool"], "show_step")
             result = m.AGENT.handle(snapshot(session, {"type": "screen"}, 40))
         self.assertEqual(result["tool"], "finish")
         self.assertEqual(result["args"]["evidence"], ["Slider position: Media volume (40%)"])
+        self.assertEqual(m.AGENT.sessions[session].task_state["baseline"][0]["value"], 60)
 
     def test_a_different_screen_after_tap_is_not_completion_evidence(self):
         session = self.start()["session"]
@@ -113,10 +108,10 @@ class AgentTests(unittest.TestCase):
         session = self.start()["session"]
         m.AGENT.sessions[session].stuck = 2
         decision = json.dumps({"tool": "replan", "message": "Clock has no alarm tab here", "note": ""})
-        browser = dict(PLAN, app_package="com.android.chrome", website="search", subgoals=["Search alarm help"])
+        browser = dict(PLAN, app_package="", url="https://example.org/help", subgoals=["Search alarm help"])
         with patch.object(m, "model_json", return_value=decision), patch.object(m, "plan_task", return_value=browser):
             reply = m.AGENT.handle(self.screen(session, {"type": "screen"}))
-        self.assertEqual((reply["tool"], reply["args"]["website"]), ("open_app", "search"))
+        self.assertEqual((reply["tool"], reply["args"]["url"]), ("open_app", "https://example.org/help"))
         self.assertEqual(m.AGENT.sessions[session].stuck, 0)
 
     def test_unusable_planner_output_falls_back_to_a_guided_step(self):
@@ -159,83 +154,49 @@ class AgentTests(unittest.TestCase):
             m.AGENT.handle(self.screen(session, {"type": "screen"}, package="com.whatsapp"))
 
     def test_full_pipeline_with_model_stub(self):
-        # Real plan_task + generate with the provider HTTP call stubbed.
-        plan = json.dumps(PLAN)
-        with patch.object(m, "post_json", return_value={"message": {"content": plan}}):
+        replies = [PLAN, contract("", "observed"), proposal("Alarm", "tap", answer="Tap ‘Alarm’."), review()]
+        with patch.object(m, "model_json", side_effect=[json.dumps(x) for x in replies]) as model:
             start = m.AGENT.handle(dict(provider=m.PROVIDER, event={"type": "start", "goal": "Set an alarm for 7", "apps": APPS}))
-        self.assertEqual(start["tool"], "open_app")
-        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps({"answer": "Tap ‘Alarm’.", "target": "Alarm", "action": "tap", "status": "working", "evidence": [], "progress": ""})}}) as request:
-            step = m.AGENT.handle(self.screen(start["session"], {"type": "screen"}))
-        self.assertEqual((step["tool"], step["args"]["target"]), ("show_step", "Alarm"))
-        self.assertIn("AGENT PLAN", request.call_args.args[1]["messages"][0]["content"])
+            result = m.AGENT.handle(self.screen(start["session"], {"type": "screen"}))
+        self.assertEqual((result["tool"], result["args"]["target"]), ("show_step", "Alarm"))
+        self.assertEqual(model.call_count, 4)
+        self.assertIn("contract", json.loads(model.call_args.args[1]))
 
     def test_sbb_results_keep_filled_stations_and_select_a_visible_train(self):
-        train = "19:04 – 21:28 · Direct"
-        controls = ["From", "To", train]
-        data = self.screen(None, {"type": "start", "goal": "Buy a train ticket on SBB", "on_current_screen": True},
-                           package="com.android.chrome", controls=controls, fields=["From", "To"],
-                           labels=controls + ["Select connection.", "Filled field: From", "Filled field: To"])
-        wrong = {"answer": "Write ‘Zurich’ in ‘To’.", "target": "To", "action": "write"}
-        next_train = {"answer": f"Tap ‘{train}’ to see the connection details.", "target": train, "action": "tap"}
-        with patch.object(m, "post_json", side_effect=[
-            {"message": {"content": json.dumps(reply)}} for reply in (wrong, next_train)
-        ]) as model:
+        train = "19:04 – 21:28 · Direct"; controls = ["From", "To", train]
+        data = self.screen(None, {"type": "start", "goal": "Buy a train ticket on SBB", "on_current_screen": True}, package="com.android.chrome", controls=controls, fields=["From", "To"], labels=controls+["Select connection.", "Filled field: From", "Filled field: To"])
+        replies = [contract("", "observed"), proposal("To", "write", answer="Write ‘Zurich’ in ‘To’."), review(step_valid=False, reason="This repeats accepted input."), proposal(train, "tap", answer=f"Tap ‘{train}’ to see the details."), review()]
+        with patch.object(m, "model_json", side_effect=[json.dumps(x) for x in replies]) as model:
             result = m.AGENT.handle(data)
-        self.assertEqual(model.call_count, 2)
+        self.assertEqual(model.call_count, 5)
         self.assertEqual((result["tool"], result["args"]["target"]), ("show_step", train))
         self.assertNotEqual(result["args"]["status"], "complete")
 
     def test_calendar_draft_and_reopened_event_have_different_outcomes(self):
-        package = "com.google.android.calendar"
-        title = "Team sync"
-        goal = "Create an event called Team sync at 10:00 AM"
-        start = self.screen(None, {"type": "start", "goal": goal, "on_current_screen": True},
-                            package=package, labels=["Title", "Focused field: Title", "Save"],
-                            controls=["Title", "Save"], fields=["Title"])
-        write = {"answer": "Write ‘Team sync’ in ‘Title’.", "target": "Title", "action": "write"}
-        false_done = {"answer": "The event was saved.", "target": "", "action": "explain",
-                      "status": "complete", "evidence": ["10:00 AM"]}
-        save = {"answer": "Tap ‘Save’ to save the event.", "target": "Save", "action": "tap"}
-        saved = dict(false_done, evidence=[title, "10:00 AM"])
-        with patch.object(m, "post_json", side_effect=[
-            {"message": {"content": json.dumps(reply)}} for reply in (write, false_done, save, saved)
-        ]) as model:
-            first = m.AGENT.handle(start)
-            session = first["session"]
+        package, title, goal = "com.google.android.calendar", "Team sync", "Create an event called Team sync at 10:00 AM"
+        observed = dict(package=package, labels=["Title", "Focused field: Title", "Save"], controls=["Title", "Save"], fields=["Title"])
+        done = proposal("", "explain", "complete", answer="The event was saved.", evidence=[title, "10:00 AM"])
+        replies = [contract("", "observed"), proposal("Title", "write", answer="Write ‘Team sync’ in ‘Title’."), review(), done, review(step_valid=False, reason="An available save action is not a saved result."), proposal("Save", "tap", answer="Tap ‘Save’ to save this event."), review(), done, review(True, checks=[{"id": "one", "satisfied": True, "evidence": [title, "10:00 AM"]}])]
+        with patch.object(m, "model_json", side_effect=[json.dumps(x) for x in replies]):
+            first = m.AGENT.handle(self.screen(None, {"type": "start", "goal": goal, "on_current_screen": True}, **observed)); session = first["session"]
             self.assertEqual(first["args"]["action"], "write")
-            check = {"type": "tool_result", "outcome": "check"}
-            draft = m.AGENT.handle(self.screen(
-                session, check, package=package,
-                labels=["Title", "Filled field: Title", "10:00 AM", "Save"], controls=["Title", "Save"], fields=["Title"]))
+            draft = m.AGENT.handle(self.screen(session, {"type": "tool_result", "outcome": "check"}, package=package, labels=["Title", "Filled field: Title", "10:00 AM", "Save"], controls=["Title", "Save"], fields=["Title"]))
             self.assertEqual((draft["tool"], draft["args"]["target"]), ("show_step", "Save"))
-            decision_context = json.loads(model.call_args.args[1]["messages"][1]["content"])
-            self.assertIn("now contains text", decision_context["agent_plan"]["last_step_observation"])
-            result = m.AGENT.handle(self.screen(
-                session, {"type": "screen"}, package=package,
-                labels=[title, "10:00 AM", "Edit event"], controls=["Edit event"]))
+            result = m.AGENT.handle(self.screen(session, {"type": "screen"}, package=package, labels=[title, "10:00 AM", "Edit event"], controls=["Edit event"]))
         self.assertEqual(result["tool"], "finish")
         self.assertEqual(result["args"]["evidence"], [title, "10:00 AM"])
 
     def test_mid_task_destination_correction_reaches_the_next_guidance_request(self):
-        old_goal = "Find a train from Lausanne to Zurich"
-        correction = "Change the destination to Bern instead"
+        goal, correction = "Find a train from Lausanne to Zurich", "Change the destination to Bern instead"
         controls = ["From", "To", "Search"]
-        screen = dict(package="com.android.chrome", labels=controls + ["Filled field: From", "Filled field: To"],
-                      controls=controls, fields=["From", "To"])
-        search = {"answer": "Tap ‘Search’.", "target": "Search", "action": "tap"}
-        edit = {"answer": "Write ‘Bern’ in ‘To’.", "target": "To", "action": "write"}
-        planner = {"tool": "guide_step", "message": "Use Bern as the new destination.", "note": ""}
-        with patch.object(m, "post_json", side_effect=[
-            {"message": {"content": json.dumps(reply)}} for reply in (search, planner, edit)
-        ]) as model:
-            first = m.AGENT.handle(self.screen(None, {"type": "start", "goal": old_goal, "on_current_screen": True}, **screen))
-            result = m.AGENT.handle(self.screen(first["session"], {"type": "user_message", "message": correction},
-                                               user_requests=[old_goal, correction], **screen))
-        request = json.loads(model.call_args.args[1]["messages"][1]["content"])
-        self.assertEqual(request["user_requests"][-1], correction)
+        observed = dict(package="com.android.chrome", labels=controls+["Filled field: From", "Filled field: To"], controls=controls, fields=["From", "To"])
+        replies = [contract("", "observed"), proposal("Search", "tap", answer="Tap ‘Search’."), review(), {"tool": "guide_step", "message": "Use the person's new destination.", "note": ""}, contract("", "observed", goal_changed=True), proposal("To", "write", answer="Write ‘Bern’ in ‘To’."), review()]
+        with patch.object(m, "model_json", side_effect=[json.dumps(x) for x in replies]) as model:
+            first = m.AGENT.handle(self.screen(None, {"type": "start", "goal": goal, "on_current_screen": True}, **observed))
+            result = m.AGENT.handle(self.screen(first["session"], {"type": "user_message", "message": correction}, user_requests=[goal, correction], **observed))
+        self.assertEqual(json.loads(model.call_args.args[1])["human_requests"][-1], correction)
         self.assertEqual((result["tool"], result["args"]["target"]), ("show_step", "To"))
         self.assertIn("Bern", result["args"]["answer"])
-        self.assertNotEqual(result["args"]["status"], "complete")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 # Development and external presentation
 
+Gateway 56 uses the [general generation pipeline](GENERIC_GUIDANCE.md). Run `python -m unittest discover -s server -q` for the complete server suite, including real localhost HTTP tests. `python server/check_generic_generation.py --provider agnes --model agnes-2.5-flash` runs live model checks with public fixtures. These do not replace the Android end-to-end modes below. Results labelled gateway 54 are historical.
+
 The Android Studio project has two modules: app (Amelivo) and travel-demo (the independent Daytrip Travel app). Daytrip has its own package and launcher, a local HTML website, sample journeys, a saved fictional traveller and simulated payment. It has no Amelivo/assistant branding. Normal Amelivo installation does not install or launch Daytrip.
 
 Build and checks:

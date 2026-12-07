@@ -2,7 +2,7 @@
 
 Amelivo is a university course project that helps older adults use Android apps. Tell it what you want to do, such as “Make the text bigger.” It reads the current screen, suggests one step, and highlights the control when it can locate it. You perform the taps, typing, and gestures yourself.
 
-This README describes the **`agent-state` branch**. It introduces Agent mode, which remembers the task and checks what changed after each step. The [v0.4.0 release](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/tag/v0.4.0) is an older build. Build this branch from source to try Agent mode.
+This README describes **`guidance-sharing-updates`**, with the general guidance pipeline in gateway 56. Agent mode remembers the task and checks observed changes. The [v0.4.0 release](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/tag/v0.4.0) is an older build. Build this branch from source to try the current pipeline.
 
 ## How Agent mode works
 
@@ -15,9 +15,11 @@ The **gateway** is the local Python service listening on port `8765`. The Androi
 
 1. **Start a task.** The Agent works from the current screen when possible. If it proposes opening an app or site, it shows a plan first. You tap **Let’s begin** to open it.
 2. **Follow one step.** The Agent gives an instruction, asks a question, or suggests another route. The app highlights a target when it can locate it.
-3. **Check the result.** A screen change or **I did it** triggers another read. For a relative slider adjustment such as “Make the text bigger,” the gateway can compare the earlier and current positions. If the slider temporarily disappears, the Agent keeps the earlier value for the next check. For other tasks, the gateway checks the model’s suggested action and cited screen evidence.
+3. **Check the result.** A screen change or **I did it** triggers another read. The model defines observable success criteria, generates one suggestion, and independently reviews it against the whole goal and observed evidence. Generic numeric operators check actual initial/current measurements. Other outcomes require current evidence approved by the reviewer. Unchanged, opposite or unavailable measurements cannot satisfy a relative numeric criterion.
 
-**Settings → Agent mode (beta)** is on by default. Guided tasks in this mode use the gateway’s `/agent` endpoint. Turning it off uses the earlier `/plan` and `/ask` flow. Agent sessions are kept in gateway memory and expire after 30 minutes of inactivity.
+There are no task-specific font, navigation, calendar, forecast or booking branches in the generator. Installed-app choices and public HTTPS destinations come from the model and still require the person's approval. The program retains generic privacy, protocol, control-role, evidence-membership, numeric-comparison and session rules. See [the pipeline and its limits](docs/GENERIC_GUIDANCE.md).
+
+**Settings → Agent mode (beta)** is on by default. Guided tasks use `/agent`, retaining criteria, first measurements and one previous public observation in gateway RAM until Stop or session expiry after 30 minutes of inactivity. `/ask` uses the same generator without retained session state. These observations can be included in later model calls; raw editable-field values remain excluded. No request contents are logged to disk.
 
 Amelivo shares accessibility text and control state. It does not send screenshots or raw editable-field values to the model. It previews what will be shared when you submit a task or question. During an active task, it also shares permitted screen updates to check progress. **Stop** ends the help session.
 
@@ -32,7 +34,7 @@ You need Python 3.10 or newer, Android Studio with SDK 37 and Android SDK Platfo
 From a clone of the repository, run these commands in PowerShell:
 
 ```powershell
-git switch agent-state
+git switch guidance-sharing-updates
 
 # Use the actual SDK Location shown in Android Studio's SDK Manager.
 $env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
@@ -84,7 +86,7 @@ The gateway suite has **87 passing tests** that run without a model or API key:
 python -m unittest discover -s server
 ```
 
-Five automated end-to-end scenarios ran on Android 35 with Agnes and gateway 54:
+The following are historical results from gateway 54, not acceptance results for gateway 56. Re-run live tests after changing the model or pipeline:
 
 | Scenario | Result |
 |---|---|

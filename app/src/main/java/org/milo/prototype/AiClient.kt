@@ -23,6 +23,11 @@ object AiConfig {
     fun zeroRetention(c:Context)=BuildConfig.ZERO_RETENTION_ENDPOINT.isNotBlank() &&
         endpoint(c).trimEnd('/')==BuildConfig.ZERO_RETENTION_ENDPOINT.trimEnd('/')
     fun validEndpoint(raw:String):Boolean = try { val u=URI(raw); u.userInfo==null && u.query==null && u.fragment==null && (u.scheme=="https" && !u.host.isNullOrBlank() || u.scheme=="http" && u.host in listOf("127.0.0.1","localhost")) } catch(_:Exception) { false }
+    fun validLaunchUrl(raw:String):Boolean = raw.isEmpty() || try {
+        val address=URI(raw)
+        raw.length<=2000 && raw.none { it.code<32 } && address.scheme=="https" &&
+            address.host?.contains('.')==true && address.userInfo==null && address.port in listOf(-1,443)
+    } catch(_:Exception) { false }
     private fun key():SecretKey {
         val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         return (store.getKey("milo-pairing",null) as? SecretKey) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply {
@@ -64,7 +69,7 @@ class AiClient(private val context:Context) {
         return status
     }
 
-    data class LaunchPlan(val app:String="",val website:String="none",val result:String="",val clarification:String="")
+    data class LaunchPlan(val app:String="",val url:String="",val result:String="",val clarification:String="",val summary:String="")
     internal fun planPayload(goal:String,apps:Map<String,String>,dialogue:List<String>)=JSONObject()
         .put("provider",AiConfig.provider(context)).put("goal",goal.take(500))
         .put("apps",JSONArray(apps.entries.take(60).map { JSONObject().put("package",it.key).put("name",it.value.take(80)) }))
@@ -83,9 +88,9 @@ class AiClient(private val context:Context) {
             val result=JSONObject(conn.inputStream.bufferedReader().use { it.readText().take(12000) })
             val app=result.optString("app_package")
             require(app.isEmpty() || app in apps)
-            val website=result.optString("website","none")
-            require(website in listOf("none","sbb","swiss","search"))
-            return LaunchPlan(app,website,result.optString("desired_result").take(250),result.optString("clarification").take(250))
+            val url=result.optString("url")
+            require(AiConfig.validLaunchUrl(url) && (app.isEmpty() || url.isEmpty()))
+            return LaunchPlan(app,url,result.optString("desired_result").take(250),result.optString("clarification").take(250),result.optString("summary").take(900))
         } finally { conn.disconnect(); if(connection===conn) connection=null }
     }
     data class Reply(val text:String,val target:String="",val fromModel:Boolean=false,val status:String="working",val evidence:List<String> = emptyList(),val recovery:Boolean=false,val visibleGuidance:Boolean=false,val progress:String="",val retry:Boolean=false,val action:String="")
@@ -103,6 +108,7 @@ class AiClient(private val context:Context) {
         val sliders=screen.sliders.intersect(screen.controls.take(80).toSet()).take(20)
         payload.put("sliders",JSONArray(sliders))
         payload.put("slider_positions",JSONObject(screen.sliderPositions.filterKeys { it in sliders }))
+        payload.put("slider_axes",JSONObject(screen.sliderAxes.filterKeys { it in sliders }))
         beforeAdjustment?.takeIf { it.first in sliders }?.let { (label,before) ->
             screen.sliderPositions[label]?.let { after ->
                 payload.put("slider_check",JSONObject().put("target",label).put("before",before).put("after",after))
@@ -166,10 +172,12 @@ class AiClient(private val context:Context) {
         val args=result.optJSONObject("args") ?: JSONObject()
         return when(tool) {
             "open_app" -> {
-                val app=args.optString("app_package").takeIf { it.isEmpty() || it in apps } ?: ""
-                val website=args.optString("website","none").takeIf { it in listOf("none","sbb","swiss","search") } ?: "none"
+                val app=args.optString("app_package")
+                val url=args.optString("url")
+                if((app.isNotEmpty() && app !in apps) || !AiConfig.validLaunchUrl(url) || app.isNotEmpty() && url.isNotEmpty())
+                    return AgentTurn(session,"error",Reply("I couldn’t verify where to start. Please try again."))
                 val summary=args.optString("summary").take(900)
-                AgentTurn(session,tool,Reply(summary),LaunchPlan(app,website,args.optString("desired_result").take(250)),summary)
+                AgentTurn(session,tool,Reply(summary),LaunchPlan(app,url,args.optString("desired_result").take(250),summary=summary),summary)
             }
             "show_step","ask_user","finish" -> AgentTurn(session,tool,if(screen!=null) parseReply(args,screen) else Reply(args.optString("answer").take(650),status="needs_answer",action="clarify"))
             else -> AgentTurn(session,"none",Reply(""))
@@ -190,7 +198,7 @@ class AiClient(private val context:Context) {
     fun agentStep(session:String,event:String,screen:Guide.Screen,goal:String,history:List<String>,checkpoint:String,dialogue:List<String>,requests:List<String>,apps:Map<String,String>,outcome:String="",message:String=""):AgentTurn {
         if(AiConfig.token(context).isEmpty()) return unpairedAgent()
         fun payload(e:JSONObject,id:String)=screenPayload(screen,goal,history,true,event=="tool_result",checkpoint,dialogue,requests,goal).put("session",id).put("event",e)
-        val restart=JSONObject().put("type","start").put("goal",goal.take(500)).put("on_current_screen",true)
+        val restart=planPayload(goal,apps,dialogue).apply { remove("provider"); put("type","start"); put("on_current_screen",true) }
         val first=if(session.isEmpty()) restart else JSONObject().put("type",event).apply {
             if(outcome.isNotEmpty()) put("outcome",outcome)
             if(message.isNotEmpty()) put("message",message.take(500))

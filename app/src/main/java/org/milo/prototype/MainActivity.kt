@@ -124,7 +124,7 @@ class MainActivity : Activity() {
     }
     private fun startAgreedSession() {
                 val service=AmelivoService.instance
-                if(service==null || !service.startSession()) { Toast.makeText(this,"Screen sharing could not start. Please try again.",Toast.LENGTH_LONG).show(); render() }
+                if(service==null || !service.startSession()) { Toast.makeText(this,"Help couldn’t open. Please try again.",Toast.LENGTH_LONG).show(); render() }
                 else if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
                     Ui.sheet(this,"Keep Stop within reach","Would you like a notification with a Stop assistance button? You can also stop beside Amelivo.")
                         .action("Allow notification",Ui.Style.PRIMARY) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),4) }
