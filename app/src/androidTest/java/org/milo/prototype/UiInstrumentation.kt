@@ -37,6 +37,11 @@ class UiInstrumentation:Instrumentation() {
             require(AmelivoService.instance!=null) { "Android accessibility did not connect" }
             runOnMainSync { if(AmelivoService.instance?.active==true) AmelivoService.instance?.stopSession() }
             launch()
+            if(mode in setOf("font-example","agent-start-recovery")) {
+                verifyFontExample(checkConnectionRecovery=mode=="agent-start-recovery")
+                finish(0,Bundle().apply { putString("stream","CHECKS PASSED: $mode\n") })
+                return
+            }
             if(mode.startsWith("agent-")) {
                 try {
                     when(mode) {
@@ -54,7 +59,7 @@ class UiInstrumentation:Instrumentation() {
             check(has("Start help") && has("Try an example") && has("Settings"),"Home shows one task entry, examples and settings")
             screenshot("home")
             tap("Try an example")
-            check(has("Book a train ticket") && has("Book a flight") && has("Use my phone"),"Examples are available on demand")
+            check(has("Make text bigger") && has("Book a train ticket") && has("Book a flight"),"Examples are available on demand")
             tap("Back")
             tap("Start help"); optional("Agree and start"); optional("Skip")
             check(AmelivoService.instance?.active==true && has("What would you like to do?"),"Start opens task entry directly")
@@ -66,8 +71,8 @@ class UiInstrumentation:Instrumentation() {
             tap("Continue")
             expect("Task review shows the request before sending") { has("Ready to send?") && has("Help me use Maps") && has("Start guided task") }
             screenshot("review")
-            tap("View shared screen text"); check(has("Hide screen text"),"Shared screen detail expands on request")
-            tap("Hide screen text"); tap("Cancel")
+            tap("See what may be shared"); check(has("Hide details"),"Sharing details expand on request")
+            tap("Hide details"); tap("Cancel")
             tap("Show help")
             check(has("Hide") && has("More") && has("Stop"),"Expanded help has clear hide, options and stop controls")
             val full=cardBounds()
@@ -226,7 +231,62 @@ class UiInstrumentation:Instrumentation() {
             command("input keyevent 4")
         }
     }
+    private fun verifyFontExample(checkConnectionRecovery:Boolean) {
+        val prefs=targetContext.getSharedPreferences("preferences",0)
+        val originalConsent=prefs.takeIf { it.contains("sharing_explained") }?.getBoolean("sharing_explained",false)
+        val originalMode=prefs.takeIf { it.contains("agent_mode") }?.getBoolean("agent_mode",true)
+        val connection=targetContext.getSharedPreferences("ai_connection",0)
+        val originalPairing=if(checkConnectionRecovery) connection.getString("token",null) else null
+        try {
+            if(checkConnectionRecovery) {
+                prefs.edit().putBoolean("agent_mode",true).apply()
+                connection.edit().remove("token").apply()
+            }
+            tap("Try an example")
+            check(bounds("Make text bigger").top<bounds("Book a train ticket").top &&
+                bounds("Book a train ticket").top<bounds("Book a flight").top && !has("Use my phone"),
+                "The font example comes first and replaces Use my phone")
+            tap("Make text bigger")
+            optional("Agree and start")
+            optional("Skip")
+            await("Standard task review for the example") {
+                has("Ready to send?") && has("Make the text bigger") && has("Start guided task")
+            }
+            check(!has("Font size") && state("agentSession")=="","The example opens the normal review before navigation or AI requests")
+            if(!checkConnectionRecovery) {
+                tap("Cancel")
+                return
+            }
+            tap("Start guided task")
+            await("Connection recovery from Home") { has("Try again") && !has("I did it") }
+            check((state("last") as? String)?.startsWith("AI is not connected yet.")==true,
+                "Unpaired Agent mode explains the missing connection")
+            tap("Try again")
+            await("Retry returns to connection recovery") { has("Try again") }
+            check(state("userGoal")=="Make the text bigger" && !has("I did it"),
+                "Retry preserves the goal and does not loop through the screen-check prompt")
+            tap("Stop")
+            check(AmelivoService.instance?.active!=true && state("launchRecovery")==null,
+                "Stop clears the recovery and its retry action")
+        } finally {
+            runOnMainSync { AmelivoService.instance?.stopSession() }
+            val edit=prefs.edit()
+            if(originalConsent==null) edit.remove("sharing_explained") else edit.putBoolean("sharing_explained",originalConsent)
+            if(checkConnectionRecovery) {
+                if(originalMode==null) edit.remove("agent_mode") else edit.putBoolean("agent_mode",originalMode)
+                connection.edit().putString("token",originalPairing).apply()
+            }
+            edit.apply()
+        }
+    }
+
     private fun verifyAgentFont() {
+        val viewport=Rect(0,24,400,800)
+        val wideTarget=Rect(0,380,400,450)
+        val free=OverlayPlacement.find(viewport,370,310,8,440,wideTarget)
+        check(free?.y==450,"A wide target is avoided by checking space below it")
+        check(OverlayPlacement.find(viewport,370,370,8,440,wideTarget)==null,
+            "An oversized card requests a smaller layout when neither side fits")
         val original=command("settings get system font_scale")
         require(original=="null" || original.toFloatOrNull()?.isFinite()==true)
         try {
@@ -240,9 +300,26 @@ class UiInstrumentation:Instrumentation() {
             val input=nodes().first { it.className?.toString()=="android.widget.EditText" && it.isVisibleToUser }
             val goal="Make the text bigger"
             require(input.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,goal) }))
-            tap("Continue"); tap("Start guided task")
+            tap("Continue")
+            await("Sharing preview") { has("Ready to send?") && has("Your question") && has("See what may be shared") }
+            screenshot("sharing-preview")
+            tap("See what may be shared")
+            await("Screen sharing preview") { has("This screen") }
+            tap("Hide details")
+            tap("Start guided task")
             await("Agent guidance for Font size", 60000) { state("nextAction")=="adjust" && state("targetLabel")=="Font size" && has("I did it") }
             check((state("agentSession") as? String).orEmpty().isNotEmpty(),"A live /agent session selected the actual Font size slider")
+            val target=Rect().also { fontSlider()!!.getBoundsInScreen(it) }
+            check(!Rect.intersects(cardBounds(),target),"The card leaves the actual highlighted slider uncovered")
+            tap("More"); tap("What was sent")
+            await("Sharing confirmation") { has("Last share received") && has("See last share") }
+            tap("See last share")
+            await("Sharing categories") { has("Your request") && has("Screen words") && has("Buttons and settings") }
+            tap("Your request")
+            check(nodes().any { matches(it,"Make the text bigger") && it.packageName?.toString()==Guide.PACKAGE },
+                "The last share shows what was sent in plain language")
+            screenshot("sharing-receipt")
+            tap("Done"); optional("Less")
             val before=command("settings get system font_scale").toFloat()
 
             val turn=state("guideSerial")
@@ -270,7 +347,15 @@ class UiInstrumentation:Instrumentation() {
             if(has("I did it")) tap("I did it")
             await("Verified task completion", 60000) { state("finishingTask")==true && state("answerSource")=="Task finished" }
             check(true,"The Agent showed completion after the real adjustment")
+            await("Rendered completion status") { has("Task complete") && has("Start another task") && has("Close") }
+            check(nodes().first { matches(it,"Task complete") }.isClickable==false && !has("More") && !has("Stop"),
+                "Completion is a status message with Close and Start another task as the actions")
             screenshot("agent-font-complete")
+            tap("Start another task")
+            await("The normal new-task input") {
+                has("Continue") && nodes().any { it.isVisibleToUser && it.className?.toString()=="android.widget.EditText" }
+            }
+            check(state("userGoal")=="" && state("agentSession")=="","Starting another task clears the completed Agent task")
         } finally {
             runOnMainSync { if(AmelivoService.instance?.active==true) AmelivoService.instance?.stopSession() }
             command(if(original=="null") "settings delete system font_scale" else "settings put system font_scale $original")

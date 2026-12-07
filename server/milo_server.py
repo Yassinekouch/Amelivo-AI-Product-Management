@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PROVIDER = os.environ.get("AMELIVO_PROVIDER", "ollama")
 MODEL = os.environ.get("AMELIVO_MODEL", {"ollama": "qwen2.5:7b", "agnes": "agnes-2.5-flash"}.get(PROVIDER, ""))
 TOKEN = os.environ.get("AMELIVO_SERVER_TOKEN", "")
-VERSION = 54
+VERSION = 55
 LOCK = threading.BoundedSemaphore(1)
 BLOCKED = ("bank", "wallet", "finance", "payment", "password", "authenticator", "health", "medical", "whatsapp", "telegram", "messaging", "messenger", "gmail", "outlook", "threema", "signal", "facebook.orca", "protonmail")
 PRIVATE = re.compile(r"\b(password|passcode|passkey|pin code|card number|security code|cvv|iban|banking|bank account|medical|patient|diagnosis|inbox|private message|mot de passe|passwort|numéro de carte|kartennummer)\b", re.I)
@@ -288,6 +288,9 @@ def generate(context, retried=False):
     if context.get("task"):
         schema["properties"]["progress"]={"type":"string","maxLength":300}
         schema["required"].append("progress")
+    if slider:
+        schema["properties"]["feedback"] = {"type": "string", "maxLength": 160}
+        schema["required"].append("feedback")
     context=dict(context,selected_state=[x for x in context["visible_labels"] if x.startswith("Selected:")])
     instructions=SYSTEM+"\nUse the original question and recent history. Give ONE step for this CURRENT screen. confirmed_fields are human-confirmed DONE: do not write there again. Work on the next unfulfilled part of the goal. For a focused EMPTY field, WRITE its requested value. Example: goal='name event Tea with Alex', fields=['Add title'], labels=['Focused field: Add title'] -> answer=Write ‘Tea with Alex’ in ‘Add title’., target=Add title. But if confirmed_fields=['Add title'], the title is DONE; continue with its requested date/time/reminder using current controls. If a path failed, suggest another verified route or one useful question. For OVERVIEW:, give a brief usual-process description, no tap instructions, target empty."
     instructions+="\nInclude action: tap, write, scroll, gesture, clarify, or explain. Keep the exact on-screen caption untranslated. protected_fields already contain text or were confirmed; preserve them without guessing their values. Use page headings, filled fields and current controls to infer what stage the user reached. When a list or section is visible but the needed choice is below the current viewport, give one directional scroll and say what to look for. If there is no verified next action, ask one specific question about the missing information. Do not imply the user failed unless they said so."
@@ -296,7 +299,19 @@ def generate(context, retried=False):
     if context.get("sliders"):
         instructions += "\nsliders lists controls already visible and adjustable. For a relevant slider use action='adjust', its exact label as target, and one drag instruction with a direction, e.g. Drag the ‘Font size’ slider slightly to the right. Do not tap a slider or scroll to reveal one already visible."
     if context.get("slider_check"):
-        instructions += "\nslider_check contains the observed before and current position of the same slider, in percent of its range. If the direction of change achieves a relative goal such as making text larger or lowering the volume, mark it complete with action='explain', empty target and exact slider_evidence. A system tip is unrelated to the adjustment. An unchanged position, movement in the wrong direction, or a change short of a requested exact level does not prove completion. For a goal with multiple parts, verify the other parts as well."
+        instructions += (
+            "\nslider_check gives the before and current positions of the same slider. Compare both with the "
+            "person's latest goal. If the task is still in progress, put one short, conversational sentence "
+            "in feedback explaining what the adjustment actually did. If it moved away from the goal, say "
+            "which way the setting changed and how that differs from what they wanted. If it stayed the "
+            "same, acknowledge that. Describe the result without assigning blame or assuming who moved it. "
+            "Use everyday words without percentages unless an exact value matters to the goal. Put only the "
+            "one next instruction in answer; feedback is an observation, not another action. "
+            "If the change achieves the whole goal, use action='explain', empty target and exact "
+            "slider_evidence, and leave feedback empty. A system tip is unrelated to the adjustment. An "
+            "unchanged position, movement in the wrong direction, or a change short of a requested exact "
+            "level does not prove completion. For a goal with multiple parts, verify the other parts as well."
+        )
     if showing_search_results:
         instructions+="\n'Edit search query' only edits the existing query. It never opens a result. To continue an existing search, use a verified relevant result or scroll to see more results. Prefer the service the person named. Do not infer that a result is a booking page from its title alone."
     if browsing_results:
@@ -413,6 +428,11 @@ Completion requires visible proof of the WHOLE requested result, target empty, a
         if context.get("task") and checked["target"] in ("Navigate up","Back"):
             checked["answer"]=f"Tap ‘{checked['target']}’ to leave this screen. I’ll keep your goal."
         checked["status"]=parsed.get("status","working") if parsed.get("status","working") in ("working","needs_answer","complete") else "working"
+        feedback=parsed.get("feedback")
+        if slider and checked["status"]=="working" and isinstance(feedback,str) and 0<len(feedback.strip())<=160:
+            observation=check_answer({"answer":feedback,"action":"explain"},[],context.get("demo",False),fields=[])
+            if "model" in observation and len(observation["answer"])+len(checked["answer"])<650:
+                checked["answer"]=observation["answer"]+" "+checked["answer"]
         checked["evidence"]=[x for x in parsed.get("evidence",[]) if isinstance(x,str) and x in context["visible_labels"]][:3] if isinstance(parsed.get("evidence",[]),list) else []
         progress=parsed.get("progress","")
         checked["progress"]=progress if isinstance(progress,str) and len(progress)<=300 and not PRIVATE.search(progress) and checked["evidence"] else ""

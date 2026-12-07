@@ -21,6 +21,10 @@ The **gateway** is the local Python service listening on port `8765`. The Androi
 
 Amelivo shares accessibility text and control state. It does not send screenshots or raw editable-field values to the model. It previews what will be shared when you submit a task or question. During an active task, it also shares permitted screen updates to check progress. **Stop** ends the help session.
 
+**See what may be shared** previews the screen or app names used for planning. **More → What was sent** shows the latest request acknowledged by the help service, with its contents grouped by what the user shared. The app clears that view when help stops. The gateway can use part of a request or answer from phone controls alone. Its in-memory Agent session expires after 30 minutes of inactivity. The provider may retain material forwarded to it under its own terms.
+
+For a confirmed self-hosted zero-retention deployment, build with `-PmiloZeroRetentionEndpoint=https://your-deployment.example`. The short “does not save” notice appears only when the configured help-service address matches that deployment. This setting controls the notice. The deployment must implement the promised retention behavior across its models, logs and storage.
+
 ## Run this branch on Windows
 
 You need Python 3.10 or newer, Android Studio with SDK 37 and Android SDK Platform-Tools, the project’s Gradle daemon toolchain (JDK 25), and a running Android emulator or USB-debugging device. The app supports Android 9 and later. The Agent tests described below used an Android 35 emulator.

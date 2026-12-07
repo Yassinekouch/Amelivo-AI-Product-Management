@@ -138,7 +138,7 @@ object Ui {
         layoutParams = LinearLayout.LayoutParams(dp(c,size), dp(c,size))
     }
     private val glyphs = mapOf(
-        "Book a train ticket" to "🚆", "Book a flight" to "✈️", "Use my phone" to "📱",
+        "Make text bigger" to "📱", "Book a train ticket" to "🚆", "Book a flight" to "✈️",
         "Voice settings" to "🔊", "AI connection" to "🔗", "Privacy & screen sharing" to "🔒",
         "Ask a question" to "💬", "Speak" to "🎙️", "Try another way" to "🔄", "Voice & display" to "🔆",
         "More help" to "🧭", "Cancel question" to "✋", "Keep this app private" to "🔒",

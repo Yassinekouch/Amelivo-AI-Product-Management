@@ -66,7 +66,9 @@ class BookingInstrumentation:Instrumentation() {
                 await(10000) { "Your journey is booked" in snapshot().labels }
                 check(AmelivoService.instance?.active==true,"Browser payment simulation completed without pausing or stopping sharing")
             }
-            open(MainActivity::class.java); tap("Use my phone")
+            runOnMainSync { AmelivoService.instance?.setGoal("") }
+            targetContext.startActivity(Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            pause()
             click("Amelivo · Tap for help")
             if(click("Allow this app")) tap("Allow for this session"); tap("More"); tap("Ask a question")
             val field=nodes().first { it.className?.toString()=="android.widget.EditText" }

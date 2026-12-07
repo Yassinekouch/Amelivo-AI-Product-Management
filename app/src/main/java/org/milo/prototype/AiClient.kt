@@ -20,10 +20,8 @@ object AiConfig {
     private fun prefs(c:Context)=c.getSharedPreferences("ai_connection",0)
     fun endpoint(c:Context)=prefs(c).getString("endpoint","http://127.0.0.1:8765")!!
     fun provider(c:Context)=prefs(c).getString("provider","ollama")!!
-    fun destination(c:Context)=when(val selected=provider(c)) {
-        "ollama" -> "the local AI on your computer"
-        else -> "${providers[selected]} through your connected server"
-    }
+    fun zeroRetention(c:Context)=BuildConfig.ZERO_RETENTION_ENDPOINT.isNotBlank() &&
+        endpoint(c).trimEnd('/')==BuildConfig.ZERO_RETENTION_ENDPOINT.trimEnd('/')
     fun validEndpoint(raw:String):Boolean = try { val u=URI(raw); u.userInfo==null && u.query==null && u.fragment==null && (u.scheme=="https" && !u.host.isNullOrBlank() || u.scheme=="http" && u.host in listOf("127.0.0.1","localhost")) } catch(_:Exception) { false }
     private fun key():SecretKey {
         val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -50,6 +48,18 @@ object AiConfig {
 }
 
 class AiClient(private val context:Context) {
+    @Volatile internal var lastShared:List<SharingUi.Section>?=null
+        private set
+
+    private fun send(conn:HttpURLConnection,payload:JSONObject,record:Boolean=true):Int {
+        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val status=conn.responseCode
+        if(record && status==200) {
+            lastShared=SharingUi.sections(payload)
+        }
+        return status
+    }
+
     data class LaunchPlan(val app:String="",val website:String="none",val result:String="",val clarification:String="")
     fun plan(goal:String,apps:Map<String,String>,dialogue:List<String>):LaunchPlan {
         val token=AiConfig.token(context)
@@ -62,8 +72,7 @@ class AiClient(private val context:Context) {
         try {
             conn.requestMethod="POST"; conn.connectTimeout=6000; conn.readTimeout=90000; conn.instanceFollowRedirects=false
             conn.setRequestProperty("Content-Type","application/json"); conn.setRequestProperty("Authorization","Bearer $token"); conn.doOutput=true
-            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-            require(conn.responseCode==200)
+            require(send(conn,payload)==200)
             val result=JSONObject(conn.inputStream.bufferedReader().use { it.readText().take(12000) })
             val app=result.optString("app_package")
             require(app.isEmpty() || app in apps)
@@ -96,7 +105,12 @@ class AiClient(private val context:Context) {
         payload.put("confirmed_fields",JSONArray(screen.confirmedFields.take(20)))
         return payload
     }
-    private fun failure(code:Int)=Reply(when(code) { 401 -> "Please reconnect using Start Amelivo on your computer."; 409 -> "The AI connection changed. Check AI connection in Settings & voice."; 422 -> Guide.PAUSED; 429 -> "I’m finishing another question. Please try again in a moment."; else -> "I can’t reach the AI right now. Check your computer connection, or ask someone you trust." })
+    private fun failure(code:Int)=Reply(when(code) {
+        401,409 -> CONNECTION_HELP
+        422 -> Guide.PAUSED
+        429 -> "I’m finishing another question. Please try again in a moment."
+        else -> "AI help is unavailable right now. Please try again."
+    })
     private fun parseReply(result:JSONObject,screen:Guide.Screen):Reply {
         val target=result.optString("target","")
         if(target.isNotEmpty() && !(if(screen.isBookingDemo) target in screen.controls else ScreenPolicy.usableTarget(target,screen.controls))) return Reply("The AI mentioned a control I cannot verify on this screen. Please ask again or ask a person.")
@@ -105,7 +119,7 @@ class AiClient(private val context:Context) {
     }
     fun call(screen:Guide.Screen,question:String,history:List<String> = emptyList(),task:Boolean=false,verifyResult:Boolean=false,checkpoint:String="",dialogue:List<String> = emptyList(),requests:List<String> = emptyList(),goal:String=question,beforeAdjustment:Pair<String,Int>?=null):Reply {
         val token=AiConfig.token(context)
-        if(token.isEmpty()) return Reply("AI is not connected yet. Run Start Amelivo on your computer, then connect your phone.")
+        if(token.isEmpty()) return Reply(CONNECTION_HELP)
         require(AiConfig.validEndpoint(AiConfig.endpoint(context)))
         val payload=screenPayload(screen,question,history,task,verifyResult,checkpoint,dialogue,requests,goal,beforeAdjustment)
         val conn=URL(AiConfig.endpoint(context)+"/ask").openConnection() as HttpURLConnection
@@ -113,9 +127,9 @@ class AiClient(private val context:Context) {
         try {
             conn.requestMethod="POST"; conn.connectTimeout=6000; conn.readTimeout=90000; conn.instanceFollowRedirects=false
             conn.setRequestProperty("Content-Type","application/json"); conn.setRequestProperty("Authorization","Bearer $token"); conn.doOutput=true
-            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-            if(conn.responseCode==429) return Reply("I’m finishing the previous screen check. I’ll continue shortly.",retry=true)
-            if(conn.responseCode != 200) return failure(conn.responseCode)
+            val status=send(conn,payload)
+            if(status==429) return Reply("I’m finishing the previous screen check. I’ll continue shortly.",retry=true)
+            if(status!=200) return failure(status)
             val raw=conn.inputStream.bufferedReader().use { it.readText().take(12000) }
             return parseReply(JSONObject(raw),screen)
         } finally { conn.disconnect(); if(connection===conn) connection=null }
@@ -132,8 +146,8 @@ class AiClient(private val context:Context) {
         try {
             conn.requestMethod="POST"; conn.connectTimeout=6000; conn.readTimeout=120000; conn.instanceFollowRedirects=false
             conn.setRequestProperty("Content-Type","application/json"); conn.setRequestProperty("Authorization","Bearer $token"); conn.doOutput=true
-            conn.outputStream.use { it.write(payload.put("provider",AiConfig.provider(context)).toString().toByteArray()) }
-            if(conn.responseCode!=200) return conn.responseCode to null
+            val status=send(conn,payload.put("provider",AiConfig.provider(context)),payload.optJSONObject("event")?.optString("type")!="end")
+            if(status!=200) return status to null
             return 200 to JSONObject(conn.inputStream.bufferedReader().use { it.readText().take(16000) })
         } finally { conn.disconnect(); if(connection===conn) connection=null }
     }
@@ -156,6 +170,7 @@ class AiClient(private val context:Context) {
     }
     /** Starts a task away from its app: the agent plans milestones and answers with open_app or ask_user. */
     fun agentStart(goal:String,apps:Map<String,String>,dialogue:List<String>):AgentTurn {
+        if(AiConfig.token(context).isEmpty()) return unpairedAgent()
         val event=JSONObject().put("type","start").put("goal",goal.take(500)).put("conversation",JSONArray(dialogue.takeLast(12)))
             .put("apps",JSONArray(apps.entries.take(60).map { JSONObject().put("package",it.key).put("name",it.value.take(80)) }))
         val (code,result)=postAgent(JSONObject().put("event",event))
@@ -167,7 +182,7 @@ class AiClient(private val context:Context) {
      * on this screen with the same goal.
      */
     fun agentStep(session:String,event:String,screen:Guide.Screen,goal:String,history:List<String>,checkpoint:String,dialogue:List<String>,requests:List<String>,apps:Map<String,String>,outcome:String="",message:String=""):AgentTurn {
-        if(AiConfig.token(context).isEmpty()) return AgentTurn("","error",Reply("AI is not connected yet. Run Start Amelivo on your computer, then connect your phone."))
+        if(AiConfig.token(context).isEmpty()) return unpairedAgent()
         fun payload(e:JSONObject,id:String)=screenPayload(screen,goal,history,true,event=="tool_result",checkpoint,dialogue,requests,goal).put("session",id).put("event",e)
         val restart=JSONObject().put("type","start").put("goal",goal.take(500)).put("on_current_screen",true)
         val first=if(session.isEmpty()) restart else JSONObject().put("type",event).apply {
@@ -178,5 +193,10 @@ class AiClient(private val context:Context) {
         if(code==410) { val again=postAgent(payload(restart,"")); code=again.first; result=again.second }
         return turn(code,result,screen,apps)
     }
+    private fun unpairedAgent()=AgentTurn("","error",Reply(CONNECTION_HELP))
     fun agentEnd(session:String) { if(session.isNotEmpty()) try { postAgent(JSONObject().put("session",session).put("event",JSONObject().put("type","end"))) } catch(_:Exception) {} }
+
+    private companion object {
+        const val CONNECTION_HELP="AI is not connected yet. Check AI connection in Settings."
+    }
 }

@@ -17,9 +17,32 @@ import android.widget.Toast
 class MainActivity : Activity() {
     private var waiting=false
     private var pending:String?=null
-    override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState); waiting=savedInstanceState?.getBoolean("waiting") ?: false; pending=savedInstanceState?.getString("pending"); render() }
-    override fun onSaveInstanceState(outState:Bundle) { super.onSaveInstanceState(outState); outState.putBoolean("waiting",waiting); outState.putString("pending",pending) }
-    override fun onResume() { super.onResume(); window.decorView.postDelayed({ if(!isFinishing) render() },400) }
+    private var pendingExampleGoal:String?=null
+    override fun onCreate(savedInstanceState:Bundle?) {
+        super.onCreate(savedInstanceState)
+        waiting=savedInstanceState?.getBoolean("waiting") ?: false
+        pending=savedInstanceState?.getString("pending")
+        pendingExampleGoal=savedInstanceState?.getString("pendingExampleGoal")
+        render()
+    }
+    override fun onSaveInstanceState(outState:Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("waiting",waiting)
+        outState.putString("pending",pending)
+        outState.putString("pendingExampleGoal",pendingExampleGoal)
+    }
+    override fun onResume() {
+        super.onResume()
+        window.decorView.postDelayed({
+            if(isFinishing) return@postDelayed
+            render()
+            val goal=pendingExampleGoal
+            if(waiting && goal!=null && AmelivoService.instance!=null) {
+                waiting=false
+                startHelp(goal)
+            }
+        },400)
+    }
     private fun render() {
         val running=AmelivoService.instance?.active==true
         val page=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Ui.cream) }
@@ -43,11 +66,7 @@ class MainActivity : Activity() {
         card.addView(Ui.text(this,"A little help,\none step at a time.",30f,true).apply { gravity=Gravity.CENTER; setPadding(0,Ui.dp(context,18),0,Ui.dp(context,4)) })
         card.addView(Ui.mutedText(this,"What would you like to do?",19f).apply { gravity=Gravity.CENTER })
         val start=Ui.button(this,if(running) "Tell me your goal" else "Start help",true) {
-            when {
-                running -> { pending=null; AmelivoService.instance?.askTask() }
-                AmelivoService.instance!=null -> if(getSharedPreferences("preferences",0).getBoolean("sharing_explained",false)) startAgreedSession() else sessionConsent()
-                else -> explainPermission()
-            }
+            startHelp()
         }.apply { minHeight=Ui.dp(context,68); textSize=21f*Ui.scale(context) }
         card.addView(start,LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,18) })
         card.addView(Ui.textButton(this,"Try an example") { examples() },LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,6) })
@@ -62,37 +81,46 @@ class MainActivity : Activity() {
     private fun greeting()=when(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) { in 5..11 -> "Good morning"; in 12..17 -> "Good afternoon"; else -> "Good evening" }
     private fun examples() {
         val sheet=Ui.sheet(this,"What would you like help with?","Pick one to try. Amelivo explains each screen while you tap.")
-        listOf(Triple("Book a train ticket","SBB website","train"),Triple("Book a flight","SWISS website","flight"),Triple("Use my phone","Brightness and display","phone")).forEach { (label,sub,task) ->
+        sheet.content(Ui.row(this,"Make text bigger","Android font size") {
+            sheet.dismiss()
+            startHelp("Make the text bigger")
+        })
+        listOf(Triple("Book a train ticket","SBB website","train"),Triple("Book a flight","SWISS website","flight")).forEach { (label,sub,task) ->
             sheet.content(Ui.row(this,label,sub) { sheet.dialog.dismiss(); beginTask(task) })
         }
         sheet.footer("Back" to {}).show()
+    }
+    private fun startHelp(exampleGoal:String?=null) {
+        pending=null
+        pendingExampleGoal=exampleGoal
+        val service=AmelivoService.instance
+        when {
+            service?.active==true -> afterStart()
+            service==null -> explainPermission()
+            getSharedPreferences("preferences",0).getBoolean("sharing_explained",false) -> startAgreedSession()
+            else -> sessionConsent()
+        }
     }
     private fun explainPermission() {
         val sheet=Ui.sheet(this,"Turn on screen help","Android asks you to switch this on once.")
         listOf("Choose Amelivo.","Enable Use Amelivo or its shortcut.","Return here.").forEachIndexed { i,step -> sheet.content(stepLine(i+1,step)) }
         sheet.content(Ui.mutedText(this,"Android grants screen access. Amelivo reads only while help is on. You make every tap.",16f).apply { setPadding(0,Ui.dp(context,12),0,0) })
         sheet.action("Open Android settings",Ui.Style.PRIMARY) { waiting=true; startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) }
-            .footer("Not now" to { pending=null }).onCancel { pending=null }.show()
+            .footer("Not now" to { pending=null; pendingExampleGoal=null })
+            .onCancel { pending=null; pendingExampleGoal=null }.show()
     }
     private fun stepLine(n:Int,value:String)=LinearLayout(this).apply {
         gravity=Gravity.CENTER_VERTICAL; setPadding(0,Ui.dp(context,6),0,Ui.dp(context,6))
         addView(Ui.badge(context,n.toString(),Ui.pale,36).apply { setTextColor(Ui.green); typeface=Ui.heavy; textSize=17f },LinearLayout.LayoutParams(Ui.dp(context,36),Ui.dp(context,36)).apply { marginEnd=Ui.dp(context,14) })
         addView(Ui.text(context,value,19f),LinearLayout.LayoutParams(0,-2,1f))
     }
-    private fun point(glyph:String,value:String)=LinearLayout(this).apply {
-        gravity=Gravity.CENTER_VERTICAL; setPadding(0,Ui.dp(context,6),0,Ui.dp(context,6))
-        addView(Ui.badge(context,glyph,Ui.pale,40),LinearLayout.LayoutParams(Ui.dp(context,40),Ui.dp(context,40)).apply { marginEnd=Ui.dp(context,14) })
-        addView(Ui.text(context,value,18f),LinearLayout.LayoutParams(0,-2,1f))
-    }
     private fun sessionConsent() {
-        Ui.sheet(this,"Ready to start?")
-            .content(point("👀","Amelivo reads visible words and buttons across apps while help is on."))
-            .content(point("🔒","Reviewed questions and screen text go to "+AiConfig.destination(this)+". Password and input values are left out."))
-            .content(point("✋","You can stop anytime."))
+        SharingUi.consent(this)
             .action("Agree and start",Ui.Style.PRIMARY) {
                 getSharedPreferences("preferences",0).edit().putBoolean("sharing_explained",true).apply()
                 startAgreedSession()
-            }.footer("Not now" to { AmelivoService.instance?.stopSession(); render() }).show()
+            }.footer("Not now" to { pendingExampleGoal=null; AmelivoService.instance?.stopSession(); render() })
+            .onCancel { pendingExampleGoal=null }.show()
     }
     private fun startAgreedSession() {
                 val service=AmelivoService.instance
@@ -108,10 +136,13 @@ class MainActivity : Activity() {
         if(requestCode==4) { AmelivoService.instance?.notification(); afterStart() }
     }
     private fun afterStart() {
+        val exampleGoal=pendingExampleGoal.orEmpty()
+        pendingExampleGoal=null
         if(pending!=null) openTask(pending!!)
-        else { render(); AmelivoService.instance?.askTask() }
+        else { render(); AmelivoService.instance?.askTask(exampleGoal) }
     }
     private fun beginTask(task:String) {
+        pendingExampleGoal=null
         pending=task
         if(AmelivoService.instance?.active==true) openTask(task)
         else Ui.sheet(this,"Would you like a helping hand?","Amelivo can explain the screens while you use the app. You can also open it on your own.")
@@ -120,10 +151,14 @@ class MainActivity : Activity() {
     }
     private fun openTask(task:String) {
         pending=null
-        AmelivoService.instance?.setGoal(when(task) { "train" -> "Help me book a train ticket."; "flight" -> "Help me book a flight."; else -> "Help me use my phone." })
+        val (goal,url)=when(task) {
+            "train" -> "Help me book a train ticket." to "https://www.sbb.ch/en"
+            "flight" -> "Help me book a flight." to "https://www.swiss.com/ch/en/homepage"
+            else -> return
+        }
+        AmelivoService.instance?.setGoal(goal)
         try {
-            if(task=="phone") startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-            else startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(if(task=="train") "https://www.sbb.ch/en" else "https://www.swiss.com/ch/en/homepage")))
+            startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)))
         } catch(_:Exception) { Toast.makeText(this,"Install a browser to open this service.",Toast.LENGTH_LONG).show() }
     }
     private fun preferences() {
@@ -151,16 +186,17 @@ class MainActivity : Activity() {
         })
         sheet.content(Ui.eyebrow(this,"More").apply { setPadding(0,Ui.dp(context,18),0,0) })
         sheet.content(Ui.row(this,"Voice settings","Voice controls: More → Voice & display.") { try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) } catch(_:Exception) { startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) } })
-        sheet.content(Ui.row(this,"AI connection",AiConfig.destination(this)) { startActivity(Intent(this,AiSettingsActivity::class.java)) })
+        sheet.content(Ui.row(this,"AI connection") { startActivity(Intent(this,AiSettingsActivity::class.java)) })
         sheet.content(Ui.row(this,"Privacy & screen sharing","What Amelivo reads and sends") { privacy() })
         sheet.action("Done",Ui.Style.PRIMARY).show()
     }
     private fun privacy() {
-        Ui.sheet(this,"You choose what to share")
-            .content(point("🧭","When you agree to a session, Amelivo follows you across apps and websites until you stop."))
-            .content(point("🔒","Password and editable values are left out. Banking, messaging and health apps stay private. More → Keep this app private excludes an app for the rest of the session."))
-            .content(point("📤","Questions and visible labels go to "+AiConfig.destination(this)+" after review. No screenshots, questions or audio are saved."))
-            .content(point("✋","AI can make mistakes. Check dates, prices and instructions yourself. Amelivo never presses buttons or makes a payment."))
-            .action("Understood",Ui.Style.PRIMARY).show()
+        val sheet=SharingUi.consent(this,title="Your privacy")
+        val service=AmelivoService.instance
+        if(service?.active==true) sheet.content(Ui.row(this,"What was sent",glyph="✉") {
+            sheet.dismiss()
+            service.showSharedRequest()
+        })
+        sheet.action("Done",Ui.Style.PRIMARY).show()
     }
 }

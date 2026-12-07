@@ -5,6 +5,27 @@ from unittest.mock import patch
 import milo_server as m
 
 class GatewayTests(unittest.TestCase):
+    def test_slider_recovery_preserves_model_feedback_before_the_verified_step(self):
+        data = self.payload(task=True)
+        data.update(package="com.android.settings", question="Raise media volume",
+                    labels=["Media volume"], controls=["Media volume"], sliders=["Media volume"],
+                    slider_check={"target": "Media volume", "before": 60, "after": 40})
+        feedback = "The volume went down, so it's quieter than you wanted."
+        instruction = "Drag the ‘Media volume’ slider to the right."
+        response = {"feedback": feedback, "answer": instruction, "target": "Media volume",
+                    "action": "adjust", "status": "working"}
+        with patch.object(m, "post_json", return_value={"message": {"content": json.dumps(response)}}) as model:
+            reply = m.generate(m.validate(data))
+            self.assertEqual(reply["answer"], f"{feedback} {instruction}")
+            self.assertEqual((reply["action"], reply["target"], reply["status"]), ("adjust", "Media volume", "working"))
+            payload = model.call_args.args[1]
+            self.assertIn("feedback", payload["format"]["required"])
+            self.assertEqual(json.loads(payload["messages"][1]["content"])["slider_check"], data["slider_check"])
+            self.assertIn("moved away from the goal", payload["messages"][0]["content"])
+            response["feedback"] = "Tap ‘Reset’."
+            model.return_value = {"message": {"content": json.dumps(response)}}
+            self.assertEqual(m.generate(m.validate(data))["answer"], instruction)
+
     def test_slider_completion_requires_a_measured_change_with_current_evidence(self):
         data = self.payload(task=True)
         data.update(package="com.android.settings", question="Make text bigger",

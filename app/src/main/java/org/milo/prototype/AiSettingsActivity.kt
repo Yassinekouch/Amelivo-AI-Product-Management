@@ -3,18 +3,14 @@ import android.app.Activity
 import android.os.Bundle
 import android.text.InputType
 import android.widget.*
-import org.milo.prototype.Ui.copy
 
 class AiSettingsActivity:Activity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         val body=Ui.page(this,"AI connection","Settings")
-        body.copy("Amelivo connects to AI through your computer. Keep the computer awake and your phone connected by USB or emulator.",18f)
         val status=Ui.card(this)
-        status.addView(Ui.eyebrow(this,"Current destination"))
-        status.addView(Ui.text(this,AiConfig.destination(this),21f,true))
         val paired=AiConfig.token(this).isNotEmpty()
-        status.addView(if(paired) Ui.chip(this,"Pairing saved securely on this device",Ui.successSoft,Ui.success,Ui.success) else Ui.chip(this,"Not paired yet",Ui.sunSoft,android.graphics.Color.rgb(138,90,0),Ui.amber),
+        status.addView(if(paired) Ui.chip(this,"Connection saved",Ui.successSoft,Ui.success,Ui.success) else Ui.chip(this,"AI help isn’t set up yet",Ui.sunSoft,android.graphics.Color.rgb(138,90,0),Ui.amber),
             LinearLayout.LayoutParams(-2,-2).apply { topMargin=Ui.dp(this@AiSettingsActivity,4) })
         body.addView(status)
         val advanced=Ui.card(this).apply { visibility=android.view.View.GONE }
@@ -39,7 +35,6 @@ class AiSettingsActivity:Activity() {
             catch(_:Exception) { Toast.makeText(this,"Use HTTPS or the local USB address, and a pairing token of at least 24 characters.",Toast.LENGTH_LONG).show() }
         }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin=Ui.dp(context,18) })
         body.addView(advanced)
-        body.copy("Your question and reviewed screen labels go to the selected destination. Remote providers may retain requests under their data policies. No provider API key belongs in this app.",15f)
         body.addView(Ui.button(this,"Done",true) { finish() })
     }
 }
