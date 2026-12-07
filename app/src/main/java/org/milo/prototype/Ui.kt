@@ -121,6 +121,37 @@ object Ui {
     fun textButton(c:Context,label:String,action:()->Unit) = styled(c,label,Style.GHOST,action).apply {
         textSize = 17f*scale(c); minHeight = dp(c,48); setPadding(dp(c,14),dp(c,6),dp(c,14),dp(c,6))
     }
+    /** Consistent, labelled icon button for secondary navigation and disclosures. */
+    fun icon(c:Context,resource:Int,size:Int=36)=ImageView(c).apply {
+        setImageResource(resource)
+        background=circle(Color.WHITE)
+        val padding=dp(c,if(size<=24) 3 else 7)
+        setPadding(padding,padding,padding,padding)
+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        layoutParams=LinearLayout.LayoutParams(dp(c,size),dp(c,size))
+    }
+    fun actionCard(c:Context,label:String,subtitle:String?=null,resource:Int=R.drawable.ic_share,soft:Boolean=true,action:()->Unit):LinearLayout =
+        object:LinearLayout(c) {
+            override fun onInitializeAccessibilityNodeInfo(info:android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(info)
+                info.className="android.widget.Button"
+            }
+        }.apply {
+            orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
+            minimumHeight=dp(c,60); isClickable=true; isFocusable=true
+            background=pressable(c,if(soft) pale else Color.WHITE,16,stroke=if(soft) Color.rgb(207,220,242) else border)
+            setPadding(dp(c,12),dp(c,10),dp(c,12),dp(c,10))
+            addView(icon(c,resource),LinearLayout.LayoutParams(dp(c,36),dp(c,36)).apply { marginEnd=dp(c,10) })
+            val words=LinearLayout(c).apply { orientation=LinearLayout.VERTICAL }
+            words.addView(text(c,label,18f,true).apply { setTextColor(green); setPadding(0,0,0,0) })
+            if(subtitle!=null) words.addView(mutedText(c,subtitle,15f).apply {
+                maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END; setPadding(0,dp(c,3),0,0)
+            })
+            addView(words,LinearLayout.LayoutParams(0,-2,1f))
+            addView(text(c,"›",24f).apply { setTextColor(green); setPadding(dp(c,8),0,0,0); importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+            layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(c,8); bottomMargin=dp(c,4) }
+            setOnClickListener { action() }
+        }
     fun setEnabled(v: View, enabled: Boolean) { v.isEnabled = enabled; v.alpha = if (enabled) 1f else 0.4f }
 
     /** Small rounded status label. */

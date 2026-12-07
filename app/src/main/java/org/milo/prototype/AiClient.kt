@@ -50,23 +50,30 @@ object AiConfig {
 class AiClient(private val context:Context) {
     @Volatile internal var lastShared:List<SharingUi.Section>?=null
         private set
+    internal fun clearShared() { lastShared=null }
 
     private fun send(conn:HttpURLConnection,payload:JSONObject,record:Boolean=true):Int {
         conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
         val status=conn.responseCode
         if(record && status==200) {
-            lastShared=SharingUi.sections(payload)
+            // A step may make more than one request (planning or session recovery).
+            lastShared=(lastShared.orEmpty()+SharingUi.sections(payload)).groupBy { it.title }.values.map { group ->
+                group.first().copy(lines=group.flatMap { it.lines }.distinct(),apps=group.flatMap { it.apps }.distinctBy { it.packageName })
+            }
         }
         return status
     }
 
     data class LaunchPlan(val app:String="",val website:String="none",val result:String="",val clarification:String="")
+    internal fun planPayload(goal:String,apps:Map<String,String>,dialogue:List<String>)=JSONObject()
+        .put("provider",AiConfig.provider(context)).put("goal",goal.take(500))
+        .put("apps",JSONArray(apps.entries.take(60).map { JSONObject().put("package",it.key).put("name",it.value.take(80)) }))
+        .put("conversation",JSONArray(dialogue.takeLast(12)))
+
     fun plan(goal:String,apps:Map<String,String>,dialogue:List<String>):LaunchPlan {
         val token=AiConfig.token(context)
         require(token.isNotEmpty() && AiConfig.validEndpoint(AiConfig.endpoint(context)))
-        val payload=JSONObject().put("provider",AiConfig.provider(context)).put("goal",goal.take(500))
-            .put("apps",JSONArray(apps.entries.take(60).map { JSONObject().put("package",it.key).put("name",it.value.take(80)) }))
-            .put("conversation",JSONArray(dialogue.takeLast(12)))
+        val payload=planPayload(goal,apps,dialogue)
         val conn=URL(AiConfig.endpoint(context)+"/plan").openConnection() as HttpURLConnection
         connection=conn
         try {
@@ -84,7 +91,7 @@ class AiClient(private val context:Context) {
     data class Reply(val text:String,val target:String="",val fromModel:Boolean=false,val status:String="working",val evidence:List<String> = emptyList(),val recovery:Boolean=false,val visibleGuidance:Boolean=false,val progress:String="",val retry:Boolean=false,val action:String="")
     @Volatile private var connection:HttpURLConnection?=null
     fun cancel() { connection?.disconnect(); connection=null }
-    private fun screenPayload(screen:Guide.Screen,question:String,history:List<String>,task:Boolean,verifyResult:Boolean,checkpoint:String,dialogue:List<String>,requests:List<String>,goal:String,beforeAdjustment:Pair<String,Int>?=null):JSONObject {
+    internal fun screenPayload(screen:Guide.Screen,question:String,history:List<String>,task:Boolean,verifyResult:Boolean,checkpoint:String,dialogue:List<String>,requests:List<String>,goal:String,beforeAdjustment:Pair<String,Int>?=null):JSONObject {
         val payload=JSONObject().put("provider",AiConfig.provider(context)).put("package",screen.app)
             .put("question",question.take(500)).put("labels",JSONArray(screen.labels.take(100).map { it.take(160) })).put("controls",JSONArray(screen.controls.take(80).map { it.take(160) })).put("demo",screen.isBookingDemo)
         payload.put("task",task).put("history",JSONArray(history.takeLast(6).map { it.take(200) })).put("desired_result",if(task) goal.take(500) else "")
@@ -171,8 +178,7 @@ class AiClient(private val context:Context) {
     /** Starts a task away from its app: the agent plans milestones and answers with open_app or ask_user. */
     fun agentStart(goal:String,apps:Map<String,String>,dialogue:List<String>):AgentTurn {
         if(AiConfig.token(context).isEmpty()) return unpairedAgent()
-        val event=JSONObject().put("type","start").put("goal",goal.take(500)).put("conversation",JSONArray(dialogue.takeLast(12)))
-            .put("apps",JSONArray(apps.entries.take(60).map { JSONObject().put("package",it.key).put("name",it.value.take(80)) }))
+        val event=planPayload(goal,apps,dialogue).apply { remove("provider"); put("type","start") }
         val (code,result)=postAgent(JSONObject().put("event",event))
         return turn(code,result,null,apps)
     }

@@ -36,6 +36,7 @@ class AmelivoService : AccessibilityService() {
     private var more=false
     private var demoAi=false
     private var answerSource=""
+    private var stepShared:List<SharingUi.Section>?=null
     private var nextAction=""
     private var targetLabel=""
     private var userGoal=""
@@ -66,7 +67,7 @@ class AmelivoService : AccessibilityService() {
         .take(60).associate { it.activityInfo.packageName to it.loadLabel(packageManager).toString().take(80) }
     private data class SliderBaseline(val app:String,val label:String,val position:Int)
     private var sliderBaseline:SliderBaseline?=null
-    fun setGoal(goal:String) { endAgent(); requestVersion++; ai?.cancel(); busy=false; answerSource=""; nextAction=""; targetLabel=""; userGoal=goal.take(300); taskCheckpoint=""; taskHistory.clear(); confirmedFieldKeys.clear(); lastWritingKey=null; sliderBaseline=null; taskActive=false; finishingTask=false; overviewPending=false; awaitingLaunch=false; launchRecovery=null; guidedScreen=null }
+    fun setGoal(goal:String) { endAgent(); requestVersion++; ai?.cancel(); stepShared=null; busy=false; answerSource=""; nextAction=""; targetLabel=""; userGoal=goal.take(300); taskCheckpoint=""; taskHistory.clear(); confirmedFieldKeys.clear(); lastWritingKey=null; sliderBaseline=null; taskActive=false; finishingTask=false; overviewPending=false; awaitingLaunch=false; launchRecovery=null; guidedScreen=null }
     fun askTask(initialGoal:String="") {
         if(initialGoal.isBlank()) compose(newTask=true)
         else review(initialGoal,newTask=true)
@@ -85,14 +86,17 @@ class AmelivoService : AccessibilityService() {
         val client=ai ?: return
         endAgent()
         launchRecovery=null
-        overviewPending=true; last="Let’s look at how to do this…"; refreshOverlay()
+        stepShared=null; overviewPending=true; last="Let’s look at how to do this…"; refreshOverlay()
         val goal=userGoal; val version=++requestVersion
         val apps=launcherApps(); agentApps=apps
         val dialogue=conversation.dialogue()
         if(agentMode()) {
             executor.execute {
+                client.clearShared()
                 val turn=try { client.agentStart(goal,apps,dialogue) } catch(_:Exception) { null }
+                val shared=client.lastShared
                 handler.post { if(active && taskActive && version==requestVersion) {
+                    stepShared=shared
                     if(turn==null || turn.tool !in listOf("open_app","ask_user")) {
                         recoverLaunch(turn?.reply?.text?.takeIf { it.isNotBlank() }
                             ?: "I couldn’t reach the AI to plan this task. Check the AI connection and try again.")
@@ -107,9 +111,12 @@ class AmelivoService : AccessibilityService() {
             return
         }
         executor.execute {
+            client.clearShared()
             val plan=try { client.plan(goal,apps,dialogue) } catch(_:Exception) { null }
             val reply=try { client.call(Guide.Screen("overview",emptySet(),true,packageName),"OVERVIEW: $goal") } catch(_:Exception) { AiClient.Reply("Open the app or website you want to use. We’ll work through it one step at a time.") }
+            val shared=client.lastShared
             handler.post { if(active && taskActive && version==requestVersion) {
+                stepShared=shared
                 taskHistory.add("Overview: "+reply.text.take(190))
                 if(plan?.clarification?.isNotBlank()==true) { overviewPending=false; awaitingLaunch=true; conversation.assistant(plan.clarification); say(plan.clarification); return@post }
                 showLaunchSheet(reply.text,plan,apps,goal) { cancelTaskStart() }
@@ -128,6 +135,7 @@ class AmelivoService : AccessibilityService() {
                 say(summary)
                 val sheet=Ui.sheet(this,"Here’s the idea",null,true)
                     .content(Ui.text(this,summary,19f))
+                    .content(SharingUi.sharedDetails(this,stepShared))
                     .content(Ui.chip(this,"I’ll remember: $goal",Ui.sunSoft,Ui.ink).apply { layoutParams=LinearLayout.LayoutParams(-2,-2).apply { topMargin=Ui.dp(this@AmelivoService,8) } })
                     .content(Ui.mutedText(this,if(destination!=null) "I’ll open $destination, then guide you on its screen." else "Open your app, and I’ll help with each screen.").apply { setPadding(0,Ui.dp(context,12),0,0) })
                     .action("Let’s begin",Ui.Style.PRIMARY) {
@@ -189,7 +197,7 @@ class AmelivoService : AccessibilityService() {
                 val preserveAction=busy && GuidanceContext.sameActions(current,screen)
                 screen=current; changedAt=SystemClock.elapsedRealtime(); offered=false; quietHint=false
                 tts?.stop()
-                if(!overviewPending && !preserveAction) { requestVersion++; ai?.cancel(); busy=false }
+                if(!overviewPending && !preserveAction) { requestVersion++; ai?.cancel(); stepShared=null; busy=false }
                 targetLabel=""; answerSource=""; nextAction=""
                 if(current.safe && current.app!=packageName) launchRecovery=null
                 if(awaitingLaunch || overviewPending) {
@@ -386,7 +394,7 @@ class AmelivoService : AccessibilityService() {
     fun stopSession() {
         endAgent()
         active=false; finishingTask=false; awaitingLaunch=false; overviewPending=false; launchRecovery=null; nextAction=""; taskCheckpoint=""; sliderBaseline=null; conversation.clear(); handler.removeCallbacksAndMessages(null)
-        requestVersion++; ai?.cancel(); ai=null; busy=false; allowedApps.clear(); voiceScreen=null; voiceVisible=false
+        requestVersion++; ai?.cancel(); ai=null; stepShared=null; busy=false; allowedApps.clear(); voiceScreen=null; voiceVisible=false
         demoAi=false; continuous=false; privateApps.clear(); userGoal=""; taskActive=false; taskHistory.clear(); confirmedFieldKeys.clear(); fieldKeys.clear(); lastWritingKey=null; guidedScreen=null; removeHighlight()
         VoiceActivity.current?.endSession()
         Ui.clearSessionControls()
@@ -563,6 +571,9 @@ class AmelivoService : AccessibilityService() {
             instruction=message
             bubble.addView(message,LinearLayout.LayoutParams(-1,Ui.dp(this,((if(compact) 64 else 96)*Ui.scale(this)).toInt().coerceAtMost(160))))
             box.addView(bubble,LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(c,10) })
+            if(taskActive || finishingTask || overviewPending || awaitingLaunch || stepShared!=null) {
+                box.addView(SharingUi.step(this,stepShared,busy || overviewPending && stepShared==null) { showSharedRequest() })
+            }
             if(answerSource.isNotBlank() && !compact && !finishingTask) box.addView(Ui.chip(this,answerSource,Color.TRANSPARENT,Ui.muted,if(answerSource.startsWith("AI")) Ui.amber else Ui.green).apply { textSize=13f*Ui.scale(context); setPadding(Ui.dp(context,4),Ui.dp(context,6),0,0) })
             fun main(label:String,run:()->Unit) { box.addView(Ui.button(this,label,true,run).apply { minHeight=Ui.dp(context,if(compact) 54 else 60) }) }
             when {
@@ -594,7 +605,6 @@ class AmelivoService : AccessibilityService() {
             val scroll=ScrollView(this).apply { isVerticalScrollBarEnabled=false }
             val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             fun option(label:String,action:()->Unit) { body.addView(Ui.row(this,label,null) { action() }.apply { minimumHeight=Ui.dp(context,60) }) }
-            body.addView(Ui.row(this,"What was sent",glyph="✉") { showSharedRequest() })
             option("Ask a question") { screen=readScreen(); if(screen.safe) compose() else if(screen.key=="permission") consentApp() else say(Guide.next(screen)) }
             option("Speak") { screen=readScreen(); if(screen.safe) beginVoice() else if(screen.key=="permission") consentApp() else say(Guide.next(screen)) }
             option("Try another way") {
@@ -782,7 +792,7 @@ class AmelivoService : AccessibilityService() {
         if(screen.safe) review("Please explain this guidance more simply, one step at a time: "+last.take(300)) else say(Guide.next(screen))
     }
     fun showSharedRequest() {
-        overlayDialog(SharingUi.receipt(this,ai?.lastShared)
+        overlayDialog(SharingUi.receipt(this,stepShared,busy || overviewPending && stepShared==null)
             .action("Done",Ui.Style.PRIMARY)
             .footer("Stop assistance" to { stopSession() }))
     }
@@ -792,12 +802,27 @@ class AmelivoService : AccessibilityService() {
         val startsTask=newTask || !taskActive || awaitingLaunch
         val goal=if(awaitingLaunch && !newTask) (userGoal+" "+question).take(300) else question.take(300)
         val planning=startsTask && !GuidanceContext.startOnCurrentScreen(snapshot,packageName,goal)
-        val preview=SharingUi.preview(snapshot.takeUnless { planning },if(planning) launcherApps().values else null,conversation.dialogue())
+        val client=ai ?: return
+        val dialogue=(conversation.dialogue()+("You: "+if(startsTask) goal else question)).takeLast(12)
+        val requests=(conversation.userRequests()+if(startsTask) goal else question).takeLast(12)
+        val beforeAdjustment=sliderBaseline?.takeIf { it.app==snapshot.app }?.let { it.label to it.position }
+        val payload=if(planning) client.planPayload(goal,launcherApps(),dialogue) else client.screenPayload(
+            snapshot,if(startsTask) goal else if(agentMode()) userGoal else question,
+            if(startsTask) emptyList() else taskHistory.toList(),startsTask || taskActive,false,
+            if(startsTask) "" else taskCheckpoint,dialogue,requests,if(startsTask) goal else userGoal,
+            beforeAdjustment.takeUnless { agentMode() || startsTask }
+        )
+        val preview=SharingUi.sections(payload)
         val sheet=SharingUi.review(this,question,preview)
-        sheet.action(if(taskActive && !newTask) "Send question" else "Start guided task",Ui.Style.PRIMARY) {
+        sheet.action(if(taskActive && !newTask) "Send question" else "Start task",Ui.Style.PRIMARY) {
             handler.postDelayed({
                 if(active) {
                     val current=readScreen()
+                    val nowPlanning=startsTask && !GuidanceContext.startOnCurrentScreen(current,packageName,goal)
+                    if(nowPlanning!=planning || !planning && !sameContent(current,snapshot)) {
+                        review(question,newTask)
+                        return@postDelayed
+                    }
                     if(startsTask) {
                         if(awaitingLaunch && !newTask) conversation.user(question)
                         startTask(goal)
@@ -821,17 +846,19 @@ class AmelivoService : AccessibilityService() {
         screen=snapshot
         val client=ai ?: return
         if(taskActive) guidedScreen=snapshot
-        client.cancel(); val version=++requestVersion; busy=true; nextAction=""; answerSource=""; last=if(demo) Guide.next(snapshot) else "Let me look at this screen with you…"; refreshOverlay()
+        client.cancel(); val version=++requestVersion; stepShared=null; busy=true; nextAction=""; answerSource=""; last=if(demo) Guide.next(snapshot) else "Let me look at this screen with you…"; refreshOverlay()
         val history=taskHistory.toList(); val isTask=taskActive; val checkpoint=taskCheckpoint
         val dialogue=conversation.dialogue(); val requests=conversation.userRequests(); val goal=userGoal
         val beforeAdjustment=sliderBaseline?.takeIf { it.app==snapshot.app && it.label in snapshot.sliderPositions }?.let { it.label to it.position }
         val useAgent=isTask && !demo && agentMode(); val session=agentSession; val apps=agentApps
         val event=when { verifyResult && outcome.isNotEmpty() -> "tool_result"; question!=goal -> "user_message"; else -> "screen" }
         executor.execute {
+            client.clearShared()
             val agentTurn=if(useAgent) try { client.agentStep(session,event,snapshot,goal,history,checkpoint,dialogue,requests,apps,outcome,if(event=="user_message") question else "") } catch(_:Exception) { null } else null
             val answer=if(useAgent) agentTurn?.reply ?: AiClient.Reply("AI help is unavailable right now. Please try again.")
                 else try { client.call(snapshot,question,history,isTask,verifyResult,checkpoint,dialogue,requests,goal,beforeAdjustment) } catch(_:Exception) { AiClient.Reply("AI help is unavailable right now. Please try again.") }
-            handler.post { if(active && version==requestVersion) { busy=false
+            val shared=client.lastShared
+            handler.post { if(active && version==requestVersion) { busy=false; stepShared=shared
                 if(agentTurn!=null && agentTurn.session.isNotEmpty()) agentSession=agentTurn.session
                 if(agentTurn!=null && agentTurn.tool=="open_app" && taskActive) {
                     // The agent re-planned: offer another app or website. "Cancel" keeps guiding here.

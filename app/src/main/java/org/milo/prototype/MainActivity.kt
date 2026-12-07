@@ -62,14 +62,14 @@ class MainActivity : Activity() {
         val card=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_HORIZONTAL; background=Ui.surface(context); elevation=Ui.dp(context,2).toFloat(); setPadding(Ui.dp(context,22),Ui.dp(context,28),Ui.dp(context,22),Ui.dp(context,22)) }
         val sun=FrameLayout(this).apply { background=Ui.circle(Ui.sunSoft) }
         sun.addView(CompanionView(this),FrameLayout.LayoutParams(Ui.dp(this,104),Ui.dp(this,104),Gravity.CENTER))
-        card.addView(sun,LinearLayout.LayoutParams(Ui.dp(this,140),Ui.dp(this,140)))
-        card.addView(Ui.text(this,"A little help,\none step at a time.",30f,true).apply { gravity=Gravity.CENTER; setPadding(0,Ui.dp(context,18),0,Ui.dp(context,4)) })
+        card.addView(sun,LinearLayout.LayoutParams(Ui.dp(this,120),Ui.dp(this,120)))
+        card.addView(Ui.text(this,"A little help,\none step at a time.",28f,true).apply { gravity=Gravity.CENTER; setPadding(0,Ui.dp(context,16),0,Ui.dp(context,4)) })
         card.addView(Ui.mutedText(this,"What would you like to do?",19f).apply { gravity=Gravity.CENTER })
         val start=Ui.button(this,if(running) "Tell me your goal" else "Start help",true) {
             startHelp()
         }.apply { minHeight=Ui.dp(context,68); textSize=21f*Ui.scale(context) }
         card.addView(start,LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,18) })
-        card.addView(Ui.textButton(this,"Try an example") { examples() },LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,6) })
+        card.addView(Ui.actionCard(this,"Try an example",resource=R.drawable.ic_task,soft=false) { examples() },LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,10) })
         body.addView(card,LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,10) })
         // Reassurance line, shown as a status chip.
         val status=if(running) Ui.chip(this,"Help is on · You can stop anytime",Ui.successSoft,Ui.success,Ui.success) else Ui.chip(this,"You make every tap.",Ui.pale,Ui.green)
@@ -193,7 +193,7 @@ class MainActivity : Activity() {
     private fun privacy() {
         val sheet=SharingUi.consent(this,title="Your privacy")
         val service=AmelivoService.instance
-        if(service?.active==true) sheet.content(Ui.row(this,"What was sent",glyph="✉") {
+        if(service?.active==true) sheet.content(Ui.row(this,"Shared for this step",glyph="✉") {
             sheet.dismiss()
             service.showSharedRequest()
         })

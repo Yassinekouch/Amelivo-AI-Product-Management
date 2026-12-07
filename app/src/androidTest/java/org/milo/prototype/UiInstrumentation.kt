@@ -37,6 +37,11 @@ class UiInstrumentation:Instrumentation() {
             require(AmelivoService.instance!=null) { "Android accessibility did not connect" }
             runOnMainSync { if(AmelivoService.instance?.active==true) AmelivoService.instance?.stopSession() }
             launch()
+            if(mode=="sharing-receipts") {
+                verifyStepSharing()
+                finish(0,Bundle().apply { putString("stream","CHECKS PASSED: $mode\n") })
+                return
+            }
             if(mode in setOf("font-example","agent-start-recovery")) {
                 verifyFontExample(checkConnectionRecovery=mode=="agent-start-recovery")
                 finish(0,Bundle().apply { putString("stream","CHECKS PASSED: $mode\n") })
@@ -69,10 +74,10 @@ class UiInstrumentation:Instrumentation() {
             require(input.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"Help me use Maps") }))
             check(nodes().first { matches(it,"Continue") }.isEnabled,"Typing enables Continue")
             tap("Continue")
-            expect("Task review shows the request before sending") { has("Ready to send?") && has("Help me use Maps") && has("Start guided task") }
+            expect("Task review shows the request before sending") { has("Your task") && has("Help me use Maps") && has("Start task") }
             screenshot("review")
-            tap("See what may be shared"); check(has("Hide details"),"Sharing details expand on request")
-            tap("Hide details"); tap("Cancel")
+            tap("What you share"); check(has("App") && has("Help me use Maps"),"Sharing expands without hiding the task")
+            tap("What you share"); tap("Cancel")
             tap("Show help")
             check(has("Hide") && has("More") && has("Stop"),"Expanded help has clear hide, options and stop controls")
             val full=cardBounds()
@@ -107,7 +112,7 @@ class UiInstrumentation:Instrumentation() {
         if(!has("Ask for help")) tap("Show help")
         tap("Ask for help")
         enterMessage(goal)
-        tap("Start guided task")
+        tap("Start task")
         await("Live Agent session", 60000) { (state("agentSession") as? String).orEmpty().isNotEmpty() }
     }
     private fun enterMessage(text:String) {
@@ -250,14 +255,25 @@ class UiInstrumentation:Instrumentation() {
             optional("Agree and start")
             optional("Skip")
             await("Standard task review for the example") {
-                has("Ready to send?") && has("Make the text bigger") && has("Start guided task")
+                has("Your task") && has("Make the text bigger") && has("Start task")
             }
             check(!has("Font size") && state("agentSession")=="","The example opens the normal review before navigation or AI requests")
             if(!checkConnectionRecovery) {
+                check(!has("Which screens are shared?") && !has("See exactly what will be sent"),"The review has one sharing entry")
+                tap("What you share")
+                check(has("Make the text bigger") && has("App"),"The goal stays visible beside the expanded share summary")
+                check(!has("com.android.settings") && !has("com.android.chrome"),"App cards do not expose package identifiers")
+                check(!has("AI help") && !has("How sharing works"),"No duplicate AI card or illustration gallery competes with the task")
+                screenshot("sharing-app-names")
+                check(!has("Your steps and changes"),"Planning preview does not invent progress that is absent from the request")
+                tap("What you share")
+                check(!has("App") && has("Make the text bigger"),"Collapsing sharing preserves the task and hides its details")
+                screenshot("sharing-clean-review")
                 tap("Cancel")
+                verifyStepSharing()
                 return
             }
-            tap("Start guided task")
+            tap("Start task")
             await("Connection recovery from Home") { has("Try again") && !has("I did it") }
             check((state("last") as? String)?.startsWith("AI is not connected yet.")==true,
                 "Unpaired Agent mode explains the missing connection")
@@ -277,6 +293,114 @@ class UiInstrumentation:Instrumentation() {
                 connection.edit().putString("token",originalPairing).apply()
             }
             edit.apply()
+        }
+    }
+
+    /** Deterministic transport + real overlay checks; no external AI requests. */
+    private fun verifyStepSharing() {
+        val sharingPrefs=targetContext.getSharedPreferences("preferences",0)
+        val savedConsent=sharingPrefs.takeIf { it.contains("sharing_explained") }?.getBoolean("sharing_explained",false)
+        val connection=targetContext.getSharedPreferences("ai_connection",0)
+        val saved=listOf("endpoint","provider","token").associateWith { connection.getString(it,null) }
+        val server=java.net.ServerSocket(0,3,java.net.InetAddress.getByName("127.0.0.1")).apply { soTimeout=60000 }
+        val received=java.util.Collections.synchronizedList(mutableListOf<org.json.JSONObject>())
+        val responder=Thread {
+            runCatching {
+                repeat(3) { index -> server.accept().use { socket ->
+                    socket.soTimeout=10000
+                    val input=socket.getInputStream().bufferedReader(Charsets.UTF_8)
+                    var length=0
+                    while(true) {
+                        val header=input.readLine() ?: error("Missing HTTP header")
+                        if(header.isEmpty()) break
+                        if(header.startsWith("Content-Length:",true)) length=header.substringAfter(':').trim().toInt()
+                    }
+                    val body=CharArray(length)
+                    var offset=0
+                    while(offset<length) { val count=input.read(body,offset,length-offset); require(count>0); offset+=count }
+                    received.add(org.json.JSONObject(String(body)))
+                    val reply="{\"answer\":\"Take your time.\"}".toByteArray()
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 ${if(index<2) "200 OK" else "503 Unavailable"}\r\nContent-Type: application/json\r\nContent-Length: ${reply.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        write(reply); flush()
+                    }
+                } }
+            }
+        }.apply { isDaemon=true; start() }
+        try {
+            runOnMainSync {
+                AiConfig.save(targetContext,"http://127.0.0.1:${server.localPort}","sharing-ui-test-token-1234567890","ollama")
+                require(AmelivoService.instance?.startSession()==true)
+            }
+            SystemClock.sleep(1600)
+            val client=AiClient(targetContext)
+            fun request(label:String) {
+                client.clearShared()
+                val words=setOf(label,"Page information","Options","Help","More choices","Reset")
+                client.call(Guide.Screen("external",words,true,"com.android.settings",words),"Help with $label")
+            }
+            fun display() {
+                runOnMainSync {
+                    val service=requireNotNull(AmelivoService.instance)
+                    service.setGoal("")
+                    fun field(name:String,value:Any?) { service.javaClass.getDeclaredField(name).apply { isAccessible=true }.set(service,value) }
+                    field("stepShared",client.lastShared)
+                    field("panel",true)
+                    field("taskActive",true)
+                    field("awaitingLaunch",true)
+                    field("last","Take your time.")
+                    service.refreshOverlay()
+                }
+            }
+            request("Brightness")
+            display()
+            await("A share receipt is visible without More") { has("Shared for this step") }
+            var shareButton:Node?=nodes().first { matches(it,"Shared for this step") }
+            while(shareButton!=null && !shareButton.isClickable) shareButton=shareButton.parent
+            val shareBounds=Rect().also { shareButton?.getBoundsInScreen(it) }
+            check(shareButton?.className?.toString()=="android.widget.Button" && shareBounds.height()>=Ui.dp(targetContext,56),
+                "Sharing is a labelled button with a large touch target")
+            screenshot("sharing-step-button")
+            tap("Shared for this step")
+            reveal("Brightness")
+            check(nodes().count { matches(it,"Brightness") }==1,"Screen text and matching controls appear once")
+            check(!has("Date and time zone") && !has("Can the page scroll?") && !has("Buttons and settings"),"Secondary metadata and duplicate control categories stay out of the main receipt")
+            check(!has("Reset"),"Only four key screen items are shown initially")
+            tap("See 2 more screen items")
+            reveal("Reset")
+            tap("See 2 more screen items")
+            check(!has("Reset"),"Extra screen content remains available without cluttering the summary")
+            tap("Other shared information")
+            reveal("Date and time zone")
+            tap("Other shared information")
+            check(!has("See last share"),"Each step opens actual sharing content directly")
+            tap("Done")
+            request("Volume")
+            check(client.lastShared.orEmpty().flatMap { it.lines }.none { "Brightness" in it },"The next step clears the previous screen’s shared values")
+            display()
+            tap("Shared for this step")
+            reveal("Volume")
+            check(!has("Brightness"),"The new receipt shows only this step’s screen")
+            screenshot("sharing-current-step")
+            tap("Done")
+            request("Bluetooth")
+            display()
+            await("Failed request has no stale receipt") { has("Sharing not confirmed") }
+            check(client.lastShared==null,"An unconfirmed request does not inherit the last successful share")
+            check(received.size==3 && received[0].getJSONArray("labels").getString(0)=="Brightness" &&
+                received[1].getJSONArray("labels").getString(0)=="Volume","Sharing cards match the requests received over HTTP")
+            runOnMainSync { AmelivoService.instance?.stopSession() }
+            check(state("stepShared")==null,"Stop clears the step sharing content")
+        } finally {
+            server.close()
+            responder.join(1000)
+            runOnMainSync { AmelivoService.instance?.stopSession() }
+            val edit=connection.edit()
+            saved.forEach { (key,value) -> if(value==null) edit.remove(key) else edit.putString(key,value) }
+            edit.commit()
+            sharingPrefs.edit().apply {
+                if(savedConsent==null) remove("sharing_explained") else putBoolean("sharing_explained",savedConsent)
+            }.commit()
         }
     }
 
@@ -301,21 +425,19 @@ class UiInstrumentation:Instrumentation() {
             val goal="Make the text bigger"
             require(input.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,goal) }))
             tap("Continue")
-            await("Sharing preview") { has("Ready to send?") && has("Your question") && has("See what may be shared") }
+            await("Sharing preview") { has("Your task") && has("Make the text bigger") && has("What you share") }
             screenshot("sharing-preview")
-            tap("See what may be shared")
-            await("Screen sharing preview") { has("This screen") }
-            tap("Hide details")
-            tap("Start guided task")
+            tap("What you share")
+            await("Screen sharing preview") { has("From this screen") }
+            tap("What you share")
+            tap("Start task")
             await("Agent guidance for Font size", 60000) { state("nextAction")=="adjust" && state("targetLabel")=="Font size" && has("I did it") }
             check((state("agentSession") as? String).orEmpty().isNotEmpty(),"A live /agent session selected the actual Font size slider")
             val target=Rect().also { fontSlider()!!.getBoundsInScreen(it) }
             check(!Rect.intersects(cardBounds(),target),"The card leaves the actual highlighted slider uncovered")
-            tap("More"); tap("What was sent")
-            await("Sharing confirmation") { has("Last share received") && has("See last share") }
-            tap("See last share")
-            await("Sharing categories") { has("Your request") && has("Screen words") && has("Buttons and settings") }
-            tap("Your request")
+            tap("Shared for this step")
+            await("Sharing confirmation") { has("Shared for this step") && has("From this screen") }
+            await("Sharing categories") { has("Your request") && has("From this screen") && !has("Buttons and settings") }
             check(nodes().any { matches(it,"Make the text bigger") && it.packageName?.toString()==Guide.PACKAGE },
                 "The last share shows what was sent in plain language")
             screenshot("sharing-receipt")
@@ -417,6 +539,16 @@ class UiInstrumentation:Instrumentation() {
             nodes().filter { it.isVisibleToUser && it.isScrollable && it.packageName?.toString()==Guide.PACKAGE }.forEach { it.performAction(if(attempt<10) Node.ACTION_SCROLL_FORWARD else Node.ACTION_SCROLL_BACKWARD) }
             SystemClock.sleep(250)
         }; error("Cannot find $label")
+    }
+    private fun reveal(label:String) {
+        repeat(20) { attempt ->
+            if(has(label)) return
+            nodes().filter { it.isVisibleToUser && it.isScrollable && it.packageName?.toString()==Guide.PACKAGE }
+                .forEach { it.performAction(if(attempt<10) Node.ACTION_SCROLL_FORWARD else Node.ACTION_SCROLL_BACKWARD) }
+            SystemClock.sleep(250)
+        }
+        screenshot("missing-sharing-content")
+        error("Cannot reveal $label")
     }
     private fun check(ok:Boolean,message:String) { require(ok) { message }; report.add("PASS: $message"); sendStatus(0,Bundle().apply { putString("stream","PASS: $message\n") }) }
     private fun expect(message:String,condition:()->Boolean) { repeat(16) { if(condition()) { check(true,message); return }; SystemClock.sleep(250) }; check(false,message) }
