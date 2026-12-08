@@ -287,7 +287,7 @@ object Ui {
         scroll.addView(body); outer.addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
         if (showSessionStop && AmelivoService.instance?.active == true) {
             val footer = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.WHITE); setPadding(dp(a,22), dp(a,6), dp(a,22), dp(a,14)) }
-            val stop=button(a,"Stop assistance") { AmelivoService.instance?.stopSession(); a.recreate() }
+            val stop=button(a,"Stop") { AmelivoService.instance?.stopSession(); a.recreate() }
             footer.addView(stop)
             sessionControls.removeAll { it.get()==null }; sessionControls.add(java.lang.ref.WeakReference(footer))
             outer.addView(View(a).apply { setBackgroundColor(border) }, LinearLayout.LayoutParams(-1, dp(a,1).coerceAtLeast(1)))
@@ -344,7 +344,7 @@ object Ui {
             actions.addView(lastAction)
         }
         fun dismiss() { handled = true; dialog.dismiss() }
-        /** Two quieter actions side by side, e.g. Cancel · Stop assistance. */
+        /** Two quieter actions side by side, e.g. Cancel · Stop. */
         fun footer(vararg items: Pair<String, () -> Unit>) = apply {
             val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             items.forEach { (label, run) ->

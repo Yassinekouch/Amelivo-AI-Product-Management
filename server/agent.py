@@ -48,6 +48,10 @@ class Rejected(Exception):
     """A request the gateway refuses (provider/payload/sensitive). Model failures are not Rejected."""
 
 
+class SessionExpired(LookupError):
+    """Only an absent or expired Agent session, never a model parsing error."""
+
+
 @dataclass(frozen=True)
 class PendingStep:
     app: str
@@ -103,7 +107,7 @@ class Agent:
             session = self.sessions.get(key) if isinstance(key, str) else None
             if session is None or time.monotonic() - session.touched > TTL:
                 self.sessions.pop(key, None) if isinstance(key, str) else None
-                raise LookupError("session")
+                raise SessionExpired("session")
             session.touched = time.monotonic()
             return session
 

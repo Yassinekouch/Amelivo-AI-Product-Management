@@ -74,7 +74,7 @@ class MainActivity : Activity() {
         // Reassurance line, shown as a status chip.
         val status=if(running) Ui.chip(this,"Help is on · You can stop anytime",Ui.successSoft,Ui.success,Ui.success) else Ui.chip(this,"You make every tap.",Ui.pale,Ui.green)
         body.addView(status,LinearLayout.LayoutParams(-2,-2).apply { gravity=Gravity.CENTER_HORIZONTAL; topMargin=Ui.dp(this@MainActivity,18) })
-        if(running) body.addView(Ui.button(this,"Stop assistance") { AmelivoService.instance?.stopSession(); render() },LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,18) })
+        if(running) body.addView(Ui.button(this,"Stop") { AmelivoService.instance?.stopSession(); render() },LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,18) })
         scroll.addView(body); page.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         setContentView(page)
     }
@@ -126,7 +126,7 @@ class MainActivity : Activity() {
                 val service=AmelivoService.instance
                 if(service==null || !service.startSession()) { Toast.makeText(this,"Help couldn’t open. Please try again.",Toast.LENGTH_LONG).show(); render() }
                 else if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
-                    Ui.sheet(this,"Keep Stop within reach","Would you like a notification with a Stop assistance button? You can also stop beside Amelivo.")
+                    Ui.sheet(this,"Keep Stop within reach","Add a Stop button to your notifications? It’s there whenever you need it.")
                         .action("Allow notification",Ui.Style.PRIMARY) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),4) }
                         .footer("Skip" to { afterStart() }).onCancel { afterStart() }.show()
                 } else afterStart()

@@ -33,9 +33,9 @@ object Guide {
         }
     }
     fun next(s:Screen,alternate:Boolean=false):String {
-        if(s.key=="permission") return "Sharing is off for this app. Choose ‘Allow this app’ if you would like my help."
+        if(s.key=="permission") return "Want a hand here? Tap ‘Allow this app’ so I can see its words and buttons."
         if(s.key=="external") return "I’m here with you. Tell me what you would like to do, by speaking or typing."
-        if(!s.safe) return if(s.key=="paused") PAUSED else "Open the app you want help with, then tap Amelivo. Some screens do not share readable words or buttons."
+        if(!s.safe) return if(s.key=="paused") PAUSED else "Open the app you’d like help with, then tap Amelivo. I’ll take a look with you."
         if(s.isBookingDemo) {
             val label=target(s) ?: return "Your booking flow is complete. This payment was simulated; no money was charged."
             if(label !in s.labels) return "Scroll a little to find ‘"+label+"’. Take your time."
@@ -50,7 +50,7 @@ object Guide {
         return "Tell me a little more about what you would like to do."
     }
     fun explain(s:Screen,label:String):String {
-        if(!s.safe || label !in s.labels) return "I cannot confirm that control on this screen. Please ask again."
+        if(!s.safe || label !in s.labels) return "I can’t see that button just yet. Let’s check the screen again."
         return if(label=="Go back") "This returns to the previous screen. You decide whether to go back." else next(s)
     }
     fun explainable(s:Screen)=s.controls.filter { it in s.labels }

@@ -118,12 +118,22 @@ class AiClient(private val context:Context) {
         payload.put("confirmed_fields",JSONArray(screen.confirmedFields.take(20)))
         return payload
     }
-    private fun failure(code:Int)=Reply(when(code) {
+    private fun failure(code:Int,error:String="")=Reply(when(error) {
+        "model_timeout" -> "That took longer than expected. Tap ‘Try again’ to have another go."
+        "provider_busy" -> "AI help is busy just now. Please try again in a moment."
+        "provider_connection" -> "I couldn’t reach the AI help service. Please try again shortly."
+        "connection_unavailable" -> "The connection dropped. Tap ‘Try again’ to reconnect."
+        "model_response_invalid" -> "I couldn’t prepare the next step just yet. Tap ‘Try again’ for another look."
+        else -> when(code) {
         401,409 -> CONNECTION_HELP
         422 -> Guide.PAUSED
         429 -> "I’m finishing another question. Please try again in a moment."
         else -> "AI help is unavailable right now. Please try again."
+        }
     })
+    private fun errorBody(conn:HttpURLConnection):JSONObject? = runCatching {
+        conn.errorStream?.bufferedReader()?.use { JSONObject(it.readText().take(2000)) }
+    }.getOrNull()
     private fun parseReply(result:JSONObject,screen:Guide.Screen):Reply {
         val target=result.optString("target","")
         if(target.isNotEmpty() && !(if(screen.isBookingDemo) target in screen.controls else ScreenPolicy.usableTarget(target,screen.controls))) return Reply("The AI mentioned a control I cannot verify on this screen. Please ask again or ask a person.")
@@ -142,7 +152,7 @@ class AiClient(private val context:Context) {
             conn.setRequestProperty("Content-Type","application/json"); conn.setRequestProperty("Authorization","Bearer $token"); conn.doOutput=true
             val status=send(conn,payload)
             if(status==429) return Reply("I’m finishing the previous screen check. I’ll continue shortly.",retry=true)
-            if(status!=200) return failure(status)
+            if(status!=200) return failure(status,errorBody(conn)?.optString("error").orEmpty())
             val raw=conn.inputStream.bufferedReader().use { it.readText().take(12000) }
             return parseReply(JSONObject(raw),screen)
         } finally { conn.disconnect(); if(connection===conn) connection=null }
@@ -160,13 +170,17 @@ class AiClient(private val context:Context) {
             conn.requestMethod="POST"; conn.connectTimeout=6000; conn.readTimeout=120000; conn.instanceFollowRedirects=false
             conn.setRequestProperty("Content-Type","application/json"); conn.setRequestProperty("Authorization","Bearer $token"); conn.doOutput=true
             val status=send(conn,payload.put("provider",AiConfig.provider(context)),payload.optJSONObject("event")?.optString("type")!="end")
-            if(status!=200) return status to null
+            if(status!=200) return status to errorBody(conn)
             return 200 to JSONObject(conn.inputStream.bufferedReader().use { it.readText().take(16000) })
+        } catch(_:java.net.SocketTimeoutException) {
+            return 504 to JSONObject().put("error","model_timeout")
+        } catch(_:java.io.IOException) {
+            return 503 to JSONObject().put("error","connection_unavailable")
         } finally { conn.disconnect(); if(connection===conn) connection=null }
     }
     private fun turn(code:Int,result:JSONObject?,screen:Guide.Screen?,apps:Map<String,String>):AgentTurn {
         if(code==429) return AgentTurn("","busy",Reply("I’m finishing the previous screen check. I’ll continue shortly.",retry=true))
-        if(code!=200 || result==null) return AgentTurn("","error",failure(code))
+        if(code!=200 || result==null) return AgentTurn("","error",failure(code,result?.optString("error").orEmpty()))
         val session=result.optString("session").take(64)
         val tool=result.optString("tool")
         val args=result.optJSONObject("args") ?: JSONObject()

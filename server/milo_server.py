@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PROVIDER = os.environ.get("AMELIVO_PROVIDER", "ollama")
 MODEL = os.environ.get("AMELIVO_MODEL", {"ollama": "qwen2.5:7b", "agnes": "agnes-2.5-flash"}.get(PROVIDER, ""))
 TOKEN = os.environ.get("AMELIVO_SERVER_TOKEN", "")
-VERSION = 56
+VERSION = 60
 LOCK = threading.BoundedSemaphore(1)
 BLOCKED = ("bank", "wallet", "finance", "payment", "password", "authenticator", "health", "medical", "whatsapp", "telegram", "messaging", "messenger", "gmail", "outlook", "threema", "signal", "facebook.orca", "protonmail")
 PRIVATE = re.compile(r"\b(password|passcode|passkey|pin code|card number|security code|cvv|iban|banking|bank account|medical|patient|diagnosis|inbox|private message|mot de passe|passwort|numéro de carte|kartennummer)\b", re.I)
@@ -117,11 +117,20 @@ def post_json(url, body, key=None):
             with urllib.request.urlopen(request, timeout=80) as response:
                 return json.loads(response.read(1000000))
         except urllib.error.HTTPError as error:
+            record("upstream_http_" + str(error.code))
             if error.code not in (429, 502, 503, 504) or attempt == 2:
                 raise
             retry_after = error.headers.get("Retry-After", "") if error.headers else ""
             delay = min(float(retry_after), 10) if retry_after.isdigit() else 2 ** attempt
             time.sleep(max(0, delay))
+        except (TimeoutError, ConnectionError, urllib.error.URLError) as error:
+            timed_out = isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError)
+            record("upstream_timeout" if timed_out else "upstream_connection")
+            # A reset or temporary connection failure may recover. Do not repeat
+            # an already long-running timeout or retry indefinitely.
+            if timed_out or attempt >= 1:
+                raise
+            time.sleep(1)
 
 
 def agnes_json(instructions, user, schema):
@@ -152,7 +161,7 @@ def model_json(prompt, body, schema, max_tokens=350, agnes_hint=""):
     return "".join(c.get("text","") for item in result.get("output",[]) for c in item.get("content",[]) if c.get("type")=="output_text")
 
 
-from generation import Generator, check_answer as structural_check
+from generation import Generator, check_answer as structural_check, diagnostics, record
 from urllib.parse import urlsplit
 
 
@@ -197,7 +206,10 @@ can usefully enter in the chosen app. Ask one short question only if no useful s
 possible. No credentials or private details in a URL. The person approves opening it first.
 Return desired_result as the actual outcome, summary as a short friendly overview and subgoals
 as 1-6 concise milestones. These are a proposal, never evidence of completed actions. Use the
-person's language, with no technical terms. Do not operate the phone or claim to have done so."""
+person's language, with no technical terms. Keep the overview to one or two warm, natural sentences
+under 35 words; do not repeat the goal or list numbered steps in summary. Sound encouraging and
+respectful, without baby talk, routine praise or repeated reassurance. Keep detailed steps in
+subgoals. Do not operate the phone or claim to have done so."""
     properties = {"app_package": {"type": "string", "enum": [""] + packages}, "url": {"type": "string"},
                   "desired_result": {"type": "string"}, "clarification": {"type": "string"},
                   "summary": {"type": "string"}, "subgoals": {"type": "array", "items": {"type": "string"}, "maxItems": 6}}
@@ -224,7 +236,7 @@ def check_answer(parsed, controls, demo=False, fields=None, sliders=()):
     return structural_check(parsed, controls, PRIVATE, fields or (), sliders) or {
         "answer": "I cannot verify this step. Please check the screen again.", "target": ""}
 
-from agent import Agent, Rejected  # noqa: E402  (needs the pipeline functions above)
+from agent import Agent, Rejected, SessionExpired  # noqa: E402  (needs the pipeline functions above)
 AGENT = Agent(PROVIDER, lambda data: validate(data), lambda context: generate(context),
               lambda data, with_subgoals=False: plan_task(data, with_subgoals), lambda *a, **k: model_json(*a, **k), PRIVATE)
 
@@ -260,6 +272,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.authorized():
             return self.respond(401, {"error": "pairing_required"})
+        if self.path == "/diagnostics":
+            return self.respond(200, {"guidance": diagnostics()})
         self.respond(200, {"provider": PROVIDER, "model": MODEL, "version": VERSION}) if self.path == "/health" else self.respond(404, {})
 
     def do_POST(self):
@@ -282,12 +296,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(429, {"error": "busy"})
         try:
             self.respond(200, AGENT.handle(context) if self.path=="/agent" else generate(context) if self.path=="/ask" else plan_task(context))
-        except LookupError:
+        except SessionExpired:
             self.respond(410, {"error": "session_expired"})
         except Rejected as exc:
             self.respond(409 if str(exc) == "provider" else 422, {"error": "request_not_supported"})
+        except urllib.error.HTTPError as error:
+            self.respond(502 if error.code in (401,403) else 503, {"error": "provider_connection" if error.code in (401,403) else "provider_busy"})
+        except (TimeoutError, ConnectionError, urllib.error.URLError) as error:
+            timed_out = isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError)
+            self.respond(504 if timed_out else 503, {"error": "model_timeout" if timed_out else "provider_connection"})
+        except (ValueError, TypeError, KeyError, IndexError):
+            record("model_response_invalid")
+            self.respond(502, {"error": "model_response_invalid"})
         except Exception:
             # No exception body, model prompt, token or screen text in logs or responses.
+            record("gateway_internal_error")
             self.respond(503, {"error": "model_unavailable"})
         finally:
             LOCK.release()
