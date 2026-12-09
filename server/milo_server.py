@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PROVIDER = os.environ.get("AMELIVO_PROVIDER", "ollama")
 MODEL = os.environ.get("AMELIVO_MODEL", {"ollama": "qwen2.5:7b", "agnes": "agnes-2.5-flash"}.get(PROVIDER, ""))
 TOKEN = os.environ.get("AMELIVO_SERVER_TOKEN", "")
-VERSION = 60
+VERSION = 61
 LOCK = threading.BoundedSemaphore(1)
 BLOCKED = ("bank", "wallet", "finance", "payment", "password", "authenticator", "health", "medical", "whatsapp", "telegram", "messaging", "messenger", "gmail", "outlook", "threema", "signal", "facebook.orca", "protonmail")
 PRIVATE = re.compile(r"\b(password|passcode|passkey|pin code|card number|security code|cvv|iban|banking|bank account|medical|patient|diagnosis|inbox|private message|mot de passe|passwort|numéro de carte|kartennummer)\b", re.I)
@@ -183,6 +183,22 @@ def valid_launch_url(value):
         return False
 
 
+def validate_plan_result(result, packages):
+    if not isinstance(result, dict) or result.get("app_package") not in [""] + packages or not valid_launch_url(result.get("url")):
+        raise ValueError("payload")
+    if result["app_package"] and result["url"]:
+        raise ValueError("payload")
+    for key, limit in (("desired_result", 250), ("clarification", 250), ("summary", 900)):
+        if not isinstance(result.get(key), str) or len(result[key]) > limit or PRIVATE.search(result[key]):
+            raise ValueError("sensitive")
+    if not result["clarification"] and not (result["app_package"] or result["url"]):
+        raise ValueError("destination")
+    steps = result.get("subgoals")
+    if not isinstance(steps, list) or not (0 if result["clarification"] else 1) <= len(steps) <= 6 or any(not isinstance(s, str) or not s.strip() or len(s) > 120 or PRIVATE.search(s) for s in steps):
+        raise ValueError("subgoals")
+    return result
+
+
 def plan_task(data, with_subgoals=False):
     if not isinstance(data, dict) or data.get("provider") != PROVIDER:
         raise ValueError("provider")
@@ -205,28 +221,28 @@ not both an app and a URL. Never invent installed packages. Do not require detai
 can usefully enter in the chosen app. Ask one short question only if no useful starting point is
 possible. No credentials or private details in a URL. The person approves opening it first.
 Return desired_result as the actual outcome, summary as a short friendly overview and subgoals
-as 1-6 concise milestones. These are a proposal, never evidence of completed actions. Use the
+as 1-6 concise milestones when choosing a destination. When asking a clarification instead,
+subgoals may be empty. These are a proposal, never evidence of completed actions. Use the
 person's language, with no technical terms. Keep the overview to one or two warm, natural sentences
 under 35 words; do not repeat the goal or list numbered steps in summary. Sound encouraging and
 respectful, without baby talk, routine praise or repeated reassurance. Keep detailed steps in
 subgoals. Do not operate the phone or claim to have done so."""
     properties = {"app_package": {"type": "string", "enum": [""] + packages}, "url": {"type": "string"},
-                  "desired_result": {"type": "string"}, "clarification": {"type": "string"},
-                  "summary": {"type": "string"}, "subgoals": {"type": "array", "items": {"type": "string"}, "maxItems": 6}}
+                  "desired_result": {"type": "string", "maxLength": 250}, "clarification": {"type": "string", "maxLength": 250},
+                  "summary": {"type": "string", "maxLength": 900}, "subgoals": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 120}, "maxItems": 6}}
     output_schema = {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
-    result = json.loads(model_json(prompt, json.dumps({"goal": goal, "conversation": conversation, "available_apps": apps}, ensure_ascii=False), output_schema, 600))
-    if not isinstance(result, dict) or result.get("app_package") not in [""] + packages or not valid_launch_url(result.get("url")):
-        raise ValueError("payload")
-    if result["app_package"] and result["url"]:
-        raise ValueError("payload")
-    for key, limit in (("desired_result", 250), ("clarification", 250), ("summary", 900)):
-        if not isinstance(result.get(key), str) or len(result[key]) > limit or PRIVATE.search(result[key]):
-            raise ValueError("sensitive")
-    if not result["clarification"] and not (result["app_package"] or result["url"]):
-        raise ValueError("destination")
-    steps = result.get("subgoals")
-    if not isinstance(steps, list) or not 1 <= len(steps) <= 6 or any(not isinstance(s, str) or not s.strip() or len(s) > 120 or PRIVATE.search(s) for s in steps):
-        raise ValueError("subgoals")
+    started = time.monotonic()
+    for attempt in range(2):
+        raw = model_json(prompt, json.dumps({"goal": goal, "conversation": conversation, "available_apps": apps}, ensure_ascii=False), output_schema, 600)
+        try:
+            result = validate_plan_result(json.loads(raw), packages)
+            break
+        except (ValueError, TypeError, KeyError, IndexError):
+            record("plan_invalid")
+            if attempt or time.monotonic() - started > 25:
+                raise
+            record("plan_retry")
+            prompt += "\nThe previous response failed validation. Return a complete JSON object matching the schema. Choose only a supplied app OR a valid public HTTPS URL, or ask a clarification. Do not invent a destination. A destination needs 1-6 nonempty milestones; a clarification may have none. Respect every field length."
     if not with_subgoals:
         result.pop("subgoals")
     return result

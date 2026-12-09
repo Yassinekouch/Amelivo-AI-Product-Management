@@ -64,6 +64,24 @@ class HttpAgentTests(unittest.TestCase):
             self.assertEqual(self.post(body)[0], 422)
         model.assert_not_called()
 
+    def test_start_recovers_from_one_malformed_plan_over_real_http(self):
+        plan={"app_package":"org.example.anything","url":"","desired_result":"The requested result",
+              "clarification":"","summary":"We’ll start in your app.","subgoals":["Find the item"]}
+        body={"provider":m.PROVIDER,"event":{"type":"start","goal":"Help with my task",
+              "apps":[{"package":"org.example.anything","name":"Example"}]}}
+        with patch.object(m,"model_json",side_effect=["{broken",json.dumps(plan)]) as model:
+            status,result=self.post(body)
+        self.assertEqual((status,result["tool"]),(200,"open_app"))
+        self.assertEqual(model.call_count,2)
+        self.assertIn(result["session"],m.AGENT.sessions)
+
+    def test_start_can_ask_before_planning_milestones(self):
+        plan={"app_package":"","url":"","desired_result":"Understand the request",
+              "clarification":"Which app would you like help with?","summary":"Let’s choose an app.","subgoals":[]}
+        with patch.object(m,"model_json",return_value=json.dumps(plan)):
+            status,result=self.post({"provider":m.PROVIDER,"event":{"type":"start","goal":"Help me with it","apps":[]}})
+        self.assertEqual((status,result["tool"]),(200,"ask_user"))
+
     def test_provider_mismatch_and_oversized_requests_are_rejected(self):
         self.assertEqual(self.post({"provider": "unknown", "event": {"type": "start"}})[0], 409)
         self.assertEqual(self.post({"data": "x" * 33000})[0], 413)

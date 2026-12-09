@@ -123,7 +123,7 @@ class AiClient(private val context:Context) {
         "provider_busy" -> "AI help is busy just now. Please try again in a moment."
         "provider_connection" -> "I couldn’t reach the AI help service. Please try again shortly."
         "connection_unavailable" -> "The connection dropped. Tap ‘Try again’ to reconnect."
-        "model_response_invalid" -> "I couldn’t prepare the next step just yet. Tap ‘Try again’ for another look."
+        "model_response_invalid" -> "I couldn’t find a clear next step. Let’s try again."
         else -> when(code) {
         401,409 -> CONNECTION_HELP
         422 -> Guide.PAUSED

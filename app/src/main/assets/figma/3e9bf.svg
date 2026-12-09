@@ -1,0 +1,9 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Train">
+<path id="Vector" d="M10.5 2.33333H17.5C20.0773 2.33333 22.1667 4.42267 22.1667 7V17.5C22.1667 20.0773 20.0773 22.1667 17.5 22.1667H10.5C7.92267 22.1667 5.83333 20.0773 5.83333 17.5V7C5.83333 4.42267 7.92267 2.33333 10.5 2.33333Z" stroke-width="2.1" stroke="#28558C"/>
+<g id="Vector_2">
+<path d="M5.83333 11.6667H22.1667ZM14 2.33333V11.6667ZM9.33333 22.1667L5.83333 25.6667ZM18.6667 22.1667L22.1667 25.6667Z" fill="black"/>
+<path d="M5.83333 11.6667H22.1667M14 2.33333V11.6667M9.33333 22.1667L5.83333 25.6667M18.6667 22.1667L22.1667 25.6667" stroke-width="2.1" stroke-linecap="round" stroke="#28558C"/>
+</g>
+</g>
+</svg>

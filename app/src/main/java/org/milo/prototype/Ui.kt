@@ -34,21 +34,21 @@ object Ui {
     fun clearSessionControls() { sessionControls.forEach { it.get()?.visibility=View.GONE }; sessionControls.clear() }
 
     // ── Palette ────────────────────────────────────────────────────────────
-    val cream = Color.rgb(248, 244, 236)      // warm ivory page
-    val surface = Color.WHITE
-    val ink = Color.rgb(29, 39, 51)
-    val muted = Color.rgb(90, 101, 115)
-    val border = Color.rgb(233, 226, 213)
-    val green = Color.rgb(34, 83, 163)        // brand blue (historic name)
+    val cream = Color.rgb(251, 246, 236)      // warm ivory page
+    val surface = Color.rgb(255, 253, 249)
+    val ink = Color.rgb(37, 55, 69)
+    val muted = Color.rgb(86, 100, 106)
+    val border = Color.rgb(221, 212, 197)
+    val green = Color.rgb(40, 85, 140)        // brand blue (historic name)
     val primary get() = green
     val primaryPressed = Color.rgb(24, 64, 130)
-    val pale = Color.rgb(231, 238, 249)       // soft blue
-    val yellow = Color.rgb(255, 211, 110)     // companion sun
+    val pale = Color.rgb(234, 240, 245)       // soft blue
+    val yellow = Color.rgb(249, 212, 119)     // companion sun
     val sunSoft = Color.rgb(255, 243, 214)
     val peach = Color.rgb(252, 233, 230)
-    val stopInk = Color.rgb(179, 38, 30)
-    val success = Color.rgb(46, 125, 79)
-    val successSoft = Color.rgb(227, 243, 232)
+    val stopInk = Color.rgb(157, 50, 45)
+    val success = Color.rgb(57, 100, 71)
+    val successSoft = Color.rgb(229, 237, 223)
     val amber = Color.rgb(227, 155, 23)
 
     enum class Style { PRIMARY, SECONDARY, DANGER, GHOST }
@@ -56,9 +56,56 @@ object Ui {
     fun dp(c: Context, n: Int) = (n * c.resources.displayMetrics.density).toInt()
     private fun dpf(c: Context, n: Float) = n * c.resources.displayMetrics.density
     fun scale(c: Context) = c.getSharedPreferences("preferences", 0).getFloat("font", 1f)
-    val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    val heavy: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
-    val regular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    private var fontReady=false
+    var regular:Typeface=Typeface.DEFAULT; private set
+    var heavy:Typeface=Typeface.DEFAULT_BOLD; private set
+    val medium get()=heavy
+    fun initialize(c:Context) {
+        if(fontReady) return
+        regular=Typeface.createFromAsset(c.assets,"fonts/AtkinsonHyperlegible-Regular.ttf")
+        heavy=Typeface.createFromAsset(c.assets,"fonts/AtkinsonHyperlegible-Bold.ttf")
+        fontReady=true
+    }
+    fun artwork(c:Context,resource:Int,width:Int,height:Int=width)=ImageView(c).apply {
+        setImageResource(resource); scaleType=ImageView.ScaleType.FIT_CENTER
+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        layoutParams=LinearLayout.LayoutParams(dp(c,width),dp(c,height))
+    }
+    fun note(c:Context,content:View,tail:Boolean=false):FrameLayout=NoteLayout(c,content,tail)
+    fun companionScene(c:Context,asset:Int,width:Int,height:Int,mascotWidth:Int,mascotHeight:Int,rotation:Float=0f)=FrameLayout(c).apply {
+        clipChildren=false
+        addView(artwork(c,asset,width,height).apply { this.rotation=rotation },FrameLayout.LayoutParams(dp(c,width),dp(c,height),Gravity.CENTER))
+        addView(CompanionView(c),FrameLayout.LayoutParams(dp(c,mascotWidth),dp(c,mascotHeight),Gravity.CENTER))
+    }
+    fun voiceEntry(c:Context,label:String="Tap to speak",subtitle:String="Say what you need",small:Boolean=false,action:()->Unit)=LinearLayout(c).apply {
+        gravity=Gravity.CENTER_VERTICAL; minimumHeight=dp(c,if(small) 109 else 142); background=pressable(c,yellow,24)
+        setPadding(dp(c,18),dp(c,20),dp(c,18),dp(c,20)); isClickable=true; isFocusable=true
+        addView(FrameLayout(c).apply {
+            background=circle(Color.rgb(255,235,181))
+            val size=if(small) 36 else 38
+            addView(artwork(c,if(small) R.drawable.figma_59af8 else R.drawable.figma_66eac,size),FrameLayout.LayoutParams(dp(c,size),dp(c,size),Gravity.CENTER))
+        },LinearLayout.LayoutParams(dp(c,if(small) 68 else 78),dp(c,if(small) 68 else 78)).apply { marginEnd=dp(c,if(small) 16 else 21) })
+        addView(LinearLayout(c).apply {
+            orientation=LinearLayout.VERTICAL
+            addView(text(c,label,25f,true).apply { setPadding(0,0,0,0) })
+            addView(text(c,subtitle,18f).apply { setPadding(0,dp(c,8),0,0) })
+        },LinearLayout.LayoutParams(0,-2,1f))
+        if(small) addView(artwork(c,R.drawable.figma_2b2d9,24))
+        setOnClickListener { action() }
+        layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(c,18); bottomMargin=dp(c,4) }
+    }
+    fun idea(c:Context,label:String,action:()->Unit)=LinearLayout(c).apply {
+        gravity=Gravity.CENTER_VERTICAL; minimumHeight=dp(c,46)
+        background=pressable(c,Color.TRANSPARENT,10); isClickable=true; isFocusable=true
+        setPadding(dp(c,10),0,dp(c,10),0)
+        addView(text(c,label,18f,true),LinearLayout.LayoutParams(0,-2,1f))
+        addView(text(c,"›",23f,true).apply { setTextColor(green) })
+        setOnClickListener { action() }
+    }
+    fun divider(c:Context)=View(c).apply {
+        setBackgroundColor(border)
+        layoutParams=LinearLayout.LayoutParams(-1,dp(c,1)).apply { topMargin=dp(c,18); bottomMargin=dp(c,18) }
+    }
 
     fun bg(color: Int, radius: Float = 20f) = GradientDrawable().apply { setColor(color); cornerRadius = radius }
     fun outlined(c: Context, color: Int, radius: Int, stroke: Int = border) = bg(color, dp(c, radius).toFloat()).apply { setStroke(dp(c,1).coerceAtLeast(1), stroke) }
@@ -87,7 +134,7 @@ object Ui {
     // ── Text ───────────────────────────────────────────────────────────────
     fun column(c: Context) = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(c,22),dp(c,12),dp(c,22),dp(c,24)) }
     fun text(c: Context, value: String, size: Float = 19f, bold: Boolean = false) = TextView(c).apply {
-        text = value; textSize = size * scale(c); setTextColor(ink)
+        initialize(c); text = value; textSize = size * scale(c); setTextColor(ink)
         typeface = if (bold) (if (size >= 24f) heavy else medium) else regular
         setPadding(0, dp(c,6), 0, dp(c,8)); setLineSpacing(dp(c,4).toFloat(), 1f)
     }
@@ -102,18 +149,18 @@ object Ui {
     }
     fun button(c: Context, label: String, primary: Boolean = false, action: () -> Unit) = styled(c, label, styleFor(label, primary), action)
     fun styled(c: Context, label: String, style: Style, action: () -> Unit) = TextView(c).apply {
-        text = label; textSize = 19f * scale(c); typeface = medium; gravity = Gravity.CENTER
-        isClickable = true; isFocusable = true; minHeight = dp(c, 60); includeFontPadding = false
+        initialize(c); text = label; textSize = 21f * scale(c); typeface = medium; gravity = Gravity.CENTER
+        isClickable = true; isFocusable = true; minHeight = dp(c, 62); includeFontPadding = false
         setPadding(dp(c,18), dp(c,14), dp(c,18), dp(c,14))
         val (fill, inkColor, ripple, stroke) = when (style) {
-            Style.PRIMARY -> listOf(green, Color.WHITE, Color.argb(70, 255, 255, 255), null)
+            Style.PRIMARY -> listOf(yellow, ink, Color.argb(35, 37, 55, 69), null)
             Style.SECONDARY -> listOf(Color.WHITE, ink, Color.argb(36, 34, 83, 163), border)
             Style.DANGER -> listOf(peach, stopInk, Color.argb(44, 179, 38, 30), null)
             Style.GHOST -> listOf(Color.TRANSPARENT, if (label.startsWith("Stop")) stopInk else green, Color.argb(36, 34, 83, 163), null)
         }
         setTextColor(inkColor as Int)
-        background = pressable(c, fill as Int, 20, ripple as Int, stroke as Int?)
-        if (style == Style.PRIMARY) { elevation = dpf(c, 2f); outlineAmbientShadowColor = green; outlineSpotShadowColor = green }
+        background = pressable(c, fill as Int, 18, ripple as Int, stroke as Int?)
+        if (style == Style.PRIMARY) { elevation = 0f; tag="primary" }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(c,10) }
         pressMotion(this)
         setOnClickListener { action() }
@@ -152,7 +199,13 @@ object Ui {
             layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(c,8); bottomMargin=dp(c,4) }
             setOnClickListener { action() }
         }
-    fun setEnabled(v: View, enabled: Boolean) { v.isEnabled = enabled; v.alpha = if (enabled) 1f else 0.4f }
+    fun setEnabled(v: View, enabled: Boolean) {
+        v.isEnabled=enabled; v.alpha=1f
+        if(v is TextView && v.tag=="primary") {
+            v.background=pressable(v.context,if(enabled) yellow else Color.rgb(223,226,226),18)
+            v.setTextColor(if(enabled) ink else Color.rgb(102,112,120))
+        }
+    }
 
     /** Small rounded status label. */
     fun chip(c: Context, label: String, fill: Int = pale, inkColor: Int = green, dot: Int? = null) = TextView(c).apply {
@@ -188,7 +241,7 @@ object Ui {
         setPadding(dp(c,14), dp(c,10), dp(c,16), dp(c,10))
         if (glyph != null) addView(badge(c, glyph, tint, 46), LinearLayout.LayoutParams(dp(c,46), dp(c,46)).apply { marginEnd = dp(c,14) })
         val words = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-        words.addView(TextView(c).apply { text = label; textSize = 19f * scale(c); typeface = medium; setTextColor(ink) })
+        words.addView(TextView(c).apply { initialize(c); text = label; textSize = 21f * scale(c); typeface = medium; setTextColor(ink) })
         if (subtitle != null) words.addView(TextView(c).apply { text = subtitle; textSize = 15f * scale(c); setTextColor(muted); setPadding(0, dp(c,2), 0, 0) })
         addView(words, LinearLayout.LayoutParams(0, -2, 1f))
         addView(TextView(c).apply { text = "›"; textSize = 28f; setTextColor(muted); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO; setPadding(dp(c,8),0,0,dp(c,3)) })
@@ -204,7 +257,7 @@ object Ui {
         background = pressable(c, if (selected) pale else Color.WHITE, 20, Color.argb(30, 34, 83, 163), if (selected) green else border)
         setPadding(dp(c,16), dp(c,10), dp(c,16), dp(c,10))
         if (preview != null) addView(preview, LinearLayout.LayoutParams(dp(c,52), -2).apply { marginEnd = dp(c,10) })
-        addView(TextView(c).apply { text = label; textSize = 19f * scale(c); typeface = medium; setTextColor(ink) }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(TextView(c).apply { initialize(c); text = label; textSize = 21f * scale(c); typeface = medium; setTextColor(ink) }, LinearLayout.LayoutParams(0, -2, 1f))
         addView(View(c).apply {
             background = if (selected) circle(green) else GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(dp(c,2), border) }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -225,7 +278,7 @@ object Ui {
             background = pressable(c, Color.WHITE, 20, Color.argb(30, 34, 83, 163), border)
             setPadding(dp(c,16), dp(c,10), dp(c,16), dp(c,10))
             val words = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-            words.addView(TextView(c).apply { text = label; textSize = 19f * scale(c); typeface = medium; setTextColor(ink) })
+            words.addView(TextView(c).apply { initialize(c); text = label; textSize = 21f * scale(c); typeface = medium; setTextColor(ink) })
             if (subtitle != null) words.addView(TextView(c).apply { text = subtitle; textSize = 15f * scale(c); setTextColor(muted) })
             addView(words, LinearLayout.LayoutParams(0, -2, 1f))
             addView(knob, LinearLayout.LayoutParams(dp(c,56), dp(c,32)))
@@ -261,7 +314,7 @@ object Ui {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), bg(Color.WHITE, dp(c,18).toFloat()).apply { setStroke(dp(c,2), green) })
-            addState(intArrayOf(), bg(cream, dp(c,18).toFloat()).apply { setStroke(dp(c,1).coerceAtLeast(1), border) })
+            addState(intArrayOf(), bg(surface, dp(c,20).toFloat()).apply { setStroke(dp(c,1).coerceAtLeast(1), border) })
         }
         setPadding(dp(c,18), dp(c,16), dp(c,18), dp(c,16))
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(c,10) }
@@ -300,47 +353,61 @@ object Ui {
     fun LinearLayout.action(label: String, primary: Boolean = false, run: () -> Unit) { addView(button(context,label,primary,run)) }
 
     // ── Bottom sheet (replaces AlertDialog everywhere) ─────────────────────
-    class Sheet(val context: Context, title: String?, message: String? = null, overlay: Boolean = false) {
-        val dialog = Dialog(context, android.R.style.Theme_Material_Light_Dialog_NoActionBar)
-        val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        private val actions = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        private var cancelled: (() -> Unit)? = null
-        private var handled = false
+    class Sheet(val context:Context,title:String?,message:String?=null,overlay:Boolean=false,private val fullScreen:Boolean=false,paper:Boolean=false,showMascot:Boolean=true) {
+        val dialog=Dialog(context,android.R.style.Theme_Material_Light_Dialog_NoActionBar)
+        val body=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
+        private val actions=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
+        private var cancelled:(()->Unit)?=null
+        private var handled=false
         init {
-            val c = context
-            val card = MaxLayout(c).apply {
-                orientation = LinearLayout.VERTICAL
-                background = GradientDrawable().apply { setColor(Color.WHITE); val r = dpf(c, 30f); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
-                setPadding(dp(c,22), dp(c,10), dp(c,22), dp(c,18)); elevation = dpf(c, 12f)
+            val c=context
+            val card=(if(fullScreen) LinearLayout(c) else MaxLayout(c)).apply {
+                orientation=LinearLayout.VERTICAL
+                setPadding(dp(c,if(paper) 12 else 24),dp(c,if(paper) 10 else 4),dp(c,if(paper) 12 else 24),dp(c,12))
             }
-            card.addView(View(c).apply { background = bg(border, dpf(c, 3f)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
-                LinearLayout.LayoutParams(dp(c,44), dp(c,5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(c,12) })
-            if (title != null) body.addView(text(c, title, 25f, true).apply { setPadding(0, dp(c,4), 0, dp(c,4)) })
-            if (message != null) body.addView(text(c, message, 18f).apply { setTextColor(Color.rgb(61, 72, 86)) })
-            val scroll = ScrollView(c).apply { isVerticalScrollBarEnabled = false; addView(body) }
-            card.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-            card.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(c,6) })
-            val root = FrameLayout(c).apply { addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)) }
-            root.setOnApplyWindowInsetsListener { _, inset -> card.setPadding(dp(c,22), dp(c,10), dp(c,22), dp(c,18) + inset.systemWindowInsetBottom); inset }
+            if(title!=null) body.addView(text(c,title,if(fullScreen) 30f else 25f,true).apply { setPadding(0,dp(c,4),0,dp(c,4)) })
+            if(message!=null) body.addView(mutedText(c,message,19f))
+            card.addView(ScrollView(c).apply { isVerticalScrollBarEnabled=false; addView(body) },LinearLayout.LayoutParams(-1,0,1f))
+            card.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(c,6) })
+            val outer=LinearLayout(c).apply { orientation=LinearLayout.VERTICAL; if(fullScreen) setBackgroundColor(cream) }
+            if(fullScreen) outer.addView(LinearLayout(c).apply {
+                gravity=Gravity.CENTER_VERTICAL; setPadding(dp(c,24),0,dp(c,24),0)
+                addView(textButton(c,"‹ Back") { dialog.cancel() }.apply { textSize=19f*scale(c); gravity=Gravity.CENTER_VERTICAL or Gravity.START },LinearLayout.LayoutParams(0,dp(c,56),1f))
+                if(showMascot) addView(CompanionView(c),LinearLayout.LayoutParams(dp(c,42),dp(c,47)))
+            },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(c,if(paper) 4 else 16) })
+            val panel=if(paper || !fullScreen) note(c,card) else card
+            // Fill note pages while keeping their action bar outside the scrolling text.
+            if(paper && fullScreen) (card.layoutParams as FrameLayout.LayoutParams).height=-1
+            outer.addView(panel,LinearLayout.LayoutParams(-1,if(fullScreen) 0 else -2,if(fullScreen) 1f else 0f).apply {
+                if(paper) { marginStart=dp(c,4); marginEnd=dp(c,10) }
+            })
+            val root=FrameLayout(c).apply { addView(outer,FrameLayout.LayoutParams(-1,if(fullScreen) -1 else -2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)) }
+            root.setOnApplyWindowInsetsListener { _,inset ->
+                outer.setPadding(inset.systemWindowInsetLeft,dp(c,10)+(if(fullScreen) inset.systemWindowInsetTop else 0),inset.systemWindowInsetRight,dp(c,18)+inset.systemWindowInsetBottom)
+                inset
+            }
             dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
             dialog.setContentView(root)
-            dialog.setCanceledOnTouchOutside(true)
-            dialog.setOnCancelListener { if (!handled) { handled = true; cancelled?.invoke() } }
+            dialog.setCanceledOnTouchOutside(!fullScreen)
+            dialog.setOnCancelListener { if(!handled) { handled=true; cancelled?.invoke() } }
             dialog.window?.apply {
-                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                decorView.setPadding(0, 0, 0, 0)
-                setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
-                setGravity(Gravity.BOTTOM)
-                setDimAmount(0.42f)
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)); decorView.setPadding(0,0,0,0)
+                setLayout(-1,if(fullScreen) -1 else -2); setGravity(Gravity.BOTTOM)
+                setDimAmount(if(fullScreen) 0f else 0.42f)
                 setWindowAnimations(android.R.style.Animation_InputMethod)
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
-                if (overlay) setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+                if(overlay) setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
             }
         }
         fun content(v: View) = apply { body.addView(v) }
         var lastAction: TextView? = null; private set
+        private var primaryAction:TextView?=null
+        val primaryLabel get()=primaryAction?.text?.toString()
+        fun performPrimary() { primaryAction?.performClick() }
+        fun cancel() { dialog.cancel() }
         fun action(label: String, style: Style = Style.SECONDARY, keepOpen: Boolean = false, run: () -> Unit = {}) = apply {
             lastAction = styled(context, label, style) { if (!keepOpen) { handled = true; dialog.dismiss() }; run() }
+            if(style==Style.PRIMARY) primaryAction=lastAction
             actions.addView(lastAction)
         }
         fun dismiss() { handled = true; dialog.dismiss() }
@@ -354,8 +421,11 @@ object Ui {
             actions.addView(line)
         }
         fun onCancel(run: () -> Unit) = apply { cancelled = run }
-        fun show(): Dialog { dialog.show(); return dialog }
+        fun show(): Dialog { dialog.show(); if(fullScreen) { flows.add(java.lang.ref.WeakReference(dialog)); dialog.window?.setLayout(-1,-1) }; return dialog }
     }
+    private val flows=mutableListOf<java.lang.ref.WeakReference<Dialog>>()
+    fun closeFlows() { val open=flows.toList(); flows.clear(); open.forEach { it.get()?.dismiss() } }
+    fun flow(c:Context,title:String?,message:String?=null,overlay:Boolean=false,paper:Boolean=false,showMascot:Boolean=true)=Sheet(c,title,message,overlay,true,paper,showMascot)
     fun sheet(c: Context, title: String?, message: String? = null, overlay: Boolean = false) = Sheet(c, title, message, overlay)
 
     /** Caps a sheet at 90% of the screen height and 560dp wide on tablets. */

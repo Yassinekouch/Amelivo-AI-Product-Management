@@ -25,32 +25,25 @@ internal object SharingUi {
             setImageDrawable(runCatching { context.packageManager.getApplicationIcon(app.packageName) }.getOrDefault(context.packageManager.defaultActivityIcon))
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         },LinearLayout.LayoutParams(Ui.dp(context,32),Ui.dp(context,32)).apply { marginEnd=Ui.dp(context,10) })
-        addView(Ui.text(context,appName(context,app),18f),LinearLayout.LayoutParams(0,-2,1f))
+        addView(Ui.text(context,appName(context,app),21f,true),LinearLayout.LayoutParams(0,-2,1f))
     }
-    private fun heading(context:Context,label:String):View = LinearLayout(context).apply {
-        gravity=Gravity.CENTER_VERTICAL
-        setPadding(0,Ui.dp(context,14),0,Ui.dp(context,6))
-        val resource=when(label) { "Your request" -> R.drawable.ic_task; "From this screen" -> R.drawable.ic_screen; else -> null }
-        if(resource!=null) addView(Ui.icon(context,resource,24),LinearLayout.LayoutParams(Ui.dp(context,24),Ui.dp(context,24)).apply { marginEnd=Ui.dp(context,6) })
-        addView(Ui.mutedText(context,label,16f).apply { setPadding(0,0,0,0) })
+    private fun heading(context:Context,label:String):View=Ui.mutedText(context,label,17f).apply {
+        typeface=Ui.heavy; setPadding(0,Ui.dp(context,18),0,Ui.dp(context,5))
     }
-    private fun screenItem(context:Context,value:String):View = LinearLayout(context).apply {
-        gravity=Gravity.CENTER_VERTICAL
-        setPadding(0,Ui.dp(context,6),0,Ui.dp(context,6))
-        addView(View(context).apply { background=Ui.circle(Ui.green); importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },
-            LinearLayout.LayoutParams(Ui.dp(context,5),Ui.dp(context,5)).apply { marginEnd=Ui.dp(context,10) })
-        addView(Ui.text(context,value,18f).apply { setPadding(0,0,0,0) },LinearLayout.LayoutParams(0,-2,1f))
-    }
-    private fun inset(context:Context)=column(context).apply {
-        background=Ui.bg(Ui.cream,Ui.dp(context,16).toFloat())
-        setPadding(Ui.dp(context,14),Ui.dp(context,4),Ui.dp(context,14),Ui.dp(context,12))
-    }
+    private fun screenItem(context:Context,value:String):View=Ui.text(context,value,19f).apply { setPadding(0,Ui.dp(context,7),0,Ui.dp(context,7)) }
+    private fun inset(context:Context)=column(context)
     /** Small disclosure, with a stable label and an announced state. */
     private fun disclosure(context:Context,label:String,content:View,initiallyOpen:Boolean=false,resource:Int=R.drawable.ic_screen,soft:Boolean=false):View = column(context).apply {
         content.visibility=if(initiallyOpen) View.VISIBLE else View.GONE
-        val row=Ui.actionCard(context,label,resource=resource,soft=soft) {}.apply {
-            val arrow=getChildAt(childCount-1) as TextView
-            arrow.text=if(initiallyOpen) "−" else "+"
+        val row=LinearLayout(context).apply {
+            gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,56)
+            background=Ui.pressable(context,Ui.pale,12)
+            setPadding(Ui.dp(context,14),Ui.dp(context,10),Ui.dp(context,14),Ui.dp(context,10))
+            isClickable=true; isFocusable=true
+            addView(Ui.text(context,label,18f,true).apply { setTextColor(Ui.green); setPadding(0,0,0,0) },LinearLayout.LayoutParams(0,-2,1f))
+            val arrow=Ui.artwork(context,R.drawable.figma_7868f,21).apply { rotation=if(initiallyOpen) 90f else 0f }
+            addView(arrow,LinearLayout.LayoutParams(Ui.dp(context,21),Ui.dp(context,21)).apply { marginStart=Ui.dp(context,10) })
+            layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,12); bottomMargin=Ui.dp(context,8) }
             fun describe(open:Boolean) {
                 contentDescription=label+if(open) ", hide details" else ", show details"
                 if(Build.VERSION.SDK_INT>=30) stateDescription=if(open) "Expanded" else "Collapsed"
@@ -59,7 +52,7 @@ internal object SharingUi {
             setOnClickListener {
                 val open=content.visibility!=View.VISIBLE
                 content.visibility=if(open) View.VISIBLE else View.GONE
-                arrow.text=if(open) "−" else "+"
+                arrow.rotation=if(open) 90f else 0f
                 describe(open)
             }
         }
@@ -67,20 +60,30 @@ internal object SharingUi {
         addView(content)
     }
     private fun retention(context:Context)=when {
-        BuildConfig.DEBUG || AiConfig.zeroRetention(context) -> "AI help · Discarded after the reply"
+        BuildConfig.DEBUG || AiConfig.zeroRetention(context) -> "Discarded after the reply"
         AiConfig.provider(context)=="ollama" -> "Handled by your local AI service"
         else -> "Sent to AI help · The service may keep it"
     }
-    private fun privacyLine(context:Context):View = LinearLayout(context).apply {
-        gravity=Gravity.CENTER_VERTICAL
+    private fun privacyLine(context:Context):View=Ui.mutedText(context,retention(context),17f).apply {
         setPadding(0,Ui.dp(context,10),0,Ui.dp(context,6))
-        addView(Ui.icon(context,R.drawable.ic_privacy,24),LinearLayout.LayoutParams(Ui.dp(context,24),Ui.dp(context,24)).apply { marginEnd=Ui.dp(context,6) })
-        addView(Ui.mutedText(context,retention(context),15f).apply { setPadding(0,0,0,0) },LinearLayout.LayoutParams(0,-2,1f))
+    }
+    private fun allApps(context:Context,apps:List<App>) {
+        Ui.flow(context,"All ${apps.size} apps","App list used to choose a start.",overlay=true,paper=true)
+            .content(column(context).apply { apps.forEach { addView(appCard(context,it)) } })
+            .action("Done",Ui.Style.PRIMARY).show()
+    }
+    private fun listLink(context:Context,label:String,action:()->Unit):View=LinearLayout(context).apply {
+        gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,58)
+        background=Ui.pressable(context,Ui.pale,12); setPadding(Ui.dp(context,15),Ui.dp(context,8),Ui.dp(context,15),Ui.dp(context,8))
+        addView(Ui.text(context,label,19f,true).apply { setTextColor(Ui.green) },LinearLayout.LayoutParams(0,-2,1f))
+        addView(Ui.artwork(context,R.drawable.figma_5f4b6,22))
+        isClickable=true; isFocusable=true; setOnClickListener { action() }
+        layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,14); bottomMargin=Ui.dp(context,12) }
     }
     private fun key(value:String)=value.replace(Regex("^(You|Amelivo):\\s*"),"").trim().lowercase()
 
     /** A presentation-only summary. The underlying request and full receipt stay intact. */
-    private fun information(context:Context,sections:List<Section>,includeRequest:Boolean):View = column(context).apply {
+    private fun information(context:Context,sections:List<Section>,includeRequest:Boolean,compactApps:Boolean=false):View = column(context).apply {
         val request=sections.firstOrNull { it.title=="Your request" }?.lines.orEmpty()
         val apps=sections.flatMap { it.apps }.distinctBy { it.packageName }
         val screen=listOf("Buttons and settings","Words on your screen").flatMap { title -> sections.filter { it.title==title }.flatMap { it.lines } }
@@ -89,18 +92,19 @@ internal object SharingUi {
         val values=(positions+screen).filter { it.isNotBlank() && key(it) !in namesWithPosition }.distinctBy(::key)
         if(includeRequest && request.isNotEmpty()) {
             addView(heading(context,"Your request"))
-            addView(Ui.text(context,request.first(),19f))
+            addView(Ui.text(context,request.first(),22f,true)); addView(Ui.divider(context))
         }
         if(apps.isNotEmpty()) {
-            addView(heading(context,"App"))
-            apps.take(3).forEach { addView(appCard(context,it)) }
-            if(apps.size>3) {
-                val remaining=column(context).apply { apps.drop(3).forEach { addView(appCard(context,it)) } }
-                addView(disclosure(context,"See all ${apps.size} apps",remaining))
+            if(compactApps) addView(listLink(context,"App list · ${apps.size} ${if(apps.size==1) "app" else "apps"}") { allApps(context,apps) })
+            else {
+                addView(heading(context,"App"))
+                apps.take(3).forEach { addView(appCard(context,it)) }
+                if(apps.size>3) addView(listLink(context,"See all ${apps.size} apps") { allApps(context,apps) })
+                if(apps.size==1) addView(Ui.divider(context))
             }
         }
         if(values.isNotEmpty()) {
-            addView(heading(context,"From this screen"))
+            addView(Ui.text(context,"From this screen",21f,true))
             addView(inset(context).apply {
                 values.take(4).forEach { value -> addView(screenItem(context,value)) }
                 if(values.size>4) {
@@ -127,65 +131,101 @@ internal object SharingUi {
             addView(disclosure(context,"Other shared information",contextDetails))
         }
     }
-    fun consent(context:Context,overlay:Boolean=false,title:String="Share for help?"):Ui.Sheet = Ui.sheet(context,title,null,overlay)
+    fun consent(context:Context,overlay:Boolean=false,title:String="Share for help?"):Ui.Sheet = Ui.flow(context,title,null,overlay)
         .content(Ui.text(context,"📱  Your page   →   ☁️  AI help",20f,true))
         .content(Ui.text(context,"Your question, recent messages and the words and buttons on your screen.",18f).apply { setPadding(0,Ui.dp(context,12),0,Ui.dp(context,12)) })
         .content(Ui.mutedText(context,"Passwords and typed text stay out. Stop ends sharing.",17f))
         .content(privacyLine(context))
 
-    fun review(context:Context,question:String,sections:List<Section>):Ui.Sheet = Ui.sheet(context,"Your task",null,true)
-        .content(LinearLayout(context).apply {
+    private fun summary(context:Context,heading:String,detail:String,open:()->Unit):View=LinearLayout(context).apply {
+        orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
+        minimumHeight=Ui.dp(context,88)
+        background=Ui.pressable(context,android.graphics.Color.rgb(250,246,235),15,stroke=android.graphics.Color.rgb(209,198,176))
+        setPadding(Ui.dp(context,12),Ui.dp(context,14),Ui.dp(context,12),Ui.dp(context,14))
+        addView(android.widget.FrameLayout(context).apply {
+            addView(Ui.artwork(context,R.drawable.figma_ff166,42),android.widget.FrameLayout.LayoutParams(Ui.dp(context,42),Ui.dp(context,42),Gravity.CENTER))
+            addView(Ui.artwork(context,R.drawable.figma_28544,22),android.widget.FrameLayout.LayoutParams(Ui.dp(context,22),Ui.dp(context,22),Gravity.CENTER))
+        },LinearLayout.LayoutParams(Ui.dp(context,42),Ui.dp(context,42)).apply { marginEnd=Ui.dp(context,12) })
+        addView(column(context).apply {
+            addView(Ui.text(context,heading,18f,true).apply { setPadding(0,0,0,0) })
+            if(detail.isNotBlank()) addView(Ui.text(context,detail,17f).apply { setTextColor(android.graphics.Color.rgb(64,79,89)); setPadding(0,Ui.dp(context,6),0,0); maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
+        },LinearLayout.LayoutParams(0,-2,1f))
+        addView(Ui.artwork(context,R.drawable.figma_28429,23),LinearLayout.LayoutParams(Ui.dp(context,23),Ui.dp(context,23)).apply { marginStart=Ui.dp(context,8) })
+        isClickable=true; isFocusable=true; contentDescription="$heading, $detail, show details"
+        setOnClickListener { open() }
+        layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,18); bottomMargin=Ui.dp(context,8) }
+    }
+    private fun detailPage(context:Context,title:String,sections:List<Section>,plan:String="",parent:Ui.Sheet?=null) {
+        val details=Ui.flow(context,title,overlay=true,paper=true)
+        if(plan.isNotBlank()) {
+            val planText=Ui.text(context,plan,23f,true).apply { maxLines=3; ellipsize=android.text.TextUtils.TruncateAt.END }
+            val expand=Ui.textButton(context,"Read full plan") {}.apply { visibility=View.GONE }
+            expand.setOnClickListener {
+                val open=planText.maxLines==3
+                planText.maxLines=if(open) Int.MAX_VALUE else 3
+                expand.text=if(open) "Show less" else "Read full plan"
+            }
+            planText.post { val layout=planText.layout; expand.visibility=if(layout!=null && layout.lineCount>0 && layout.getEllipsisCount(layout.lineCount-1)>0) View.VISIBLE else View.GONE }
+            details.content(heading(context,"The plan")).content(planText).content(expand).content(Ui.divider(context))
+                .content(Ui.text(context,"Shared for this step",23f,true))
+        }
+        details.content(information(context,sections,true,compactApps=plan.isNotBlank()))
+        if(title=="What you share") details.content(privacyLine(context))
+        details.action(parent?.primaryLabel ?: "Done",Ui.Style.PRIMARY) { parent?.performPrimary() }
+        if(parent!=null) details.footer("Back" to {},"Cancel" to { parent.cancel() })
+        details.show()
+    }
+    fun review(context:Context,question:String,sections:List<Section>):Ui.Sheet {
+        val apps=sections.flatMap { it.apps }.distinctBy { it.packageName }
+        val detail=if(apps.size>1) "Your request · ${apps.size} apps" else "Your request · this screen"
+        val sheet=Ui.flow(context,null,overlay=true,showMascot=false)
+        sheet.content(LinearLayout(context).apply {
             gravity=Gravity.CENTER_VERTICAL
-            background=Ui.bg(Ui.cream,Ui.dp(context,18).toFloat())
-            setPadding(Ui.dp(context,14),Ui.dp(context,14),Ui.dp(context,14),Ui.dp(context,14))
-            layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,10); bottomMargin=Ui.dp(context,6) }
-            addView(Ui.icon(context,R.drawable.ic_task,40),LinearLayout.LayoutParams(Ui.dp(context,40),Ui.dp(context,40)).apply { marginEnd=Ui.dp(context,12) })
-            addView(Ui.text(context,question,21f,true).apply { setPadding(0,0,0,0) },LinearLayout.LayoutParams(0,-2,1f))
+            addView(Ui.companionScene(context,R.drawable.figma_fbec1,120,113,89,98,5f),LinearLayout.LayoutParams(Ui.dp(context,120),Ui.dp(context,123)).apply { marginStart=-Ui.dp(context,16); marginEnd=Ui.dp(context,12) })
+            addView(Ui.text(context,"Ready when\nyou are.",30f,true),LinearLayout.LayoutParams(0,-2,1f))
         })
-        .content(disclosure(context,"What you share",information(context,sections,includeRequest=false),resource=R.drawable.ic_share,soft=true))
-        .content(privacyLine(context))
-
+        sheet.content(Ui.note(context,column(context).apply {
+            setPadding(Ui.dp(context,18),Ui.dp(context,12),Ui.dp(context,18),Ui.dp(context,22))
+            minimumHeight=Ui.dp(context,145)
+            addView(Ui.mutedText(context,"Your request",18f))
+            addView(Ui.text(context,question,26f,true))
+        }).apply { layoutParams=LinearLayout.LayoutParams(-1,-2).apply { marginStart=Ui.dp(context,10); marginEnd=Ui.dp(context,4); topMargin=Ui.dp(context,20); bottomMargin=Ui.dp(context,18) } })
+        sheet.content(Ui.text(context,"I’ll share these details with AI to find where to begin.",20f))
+            .content(summary(context,"What you share",detail) { detailPage(context,"What you share",sections,parent=sheet) })
+            .content(privacyLine(context))
+        return sheet
+    }
     fun launch(context:Context,goal:String,app:App?,website:String?,summary:String,sections:List<Section>?):Ui.Sheet {
-        val task=LinearLayout(context).apply {
+        val destination=LinearLayout(context).apply {
+            gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,132)
+            setPadding(Ui.dp(context,18),Ui.dp(context,18),Ui.dp(context,18),Ui.dp(context,18))
+            if(app!=null && website==null) {
+                addView(android.widget.FrameLayout(context).apply {
+                    background=Ui.bg(android.graphics.Color.rgb(229,237,246),Ui.dp(context,24).toFloat())
+                    addView(ImageView(context).apply {
+                        setImageDrawable(runCatching { context.packageManager.getApplicationIcon(app.packageName) }.getOrDefault(context.packageManager.defaultActivityIcon))
+                        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    },android.widget.FrameLayout.LayoutParams(Ui.dp(context,48),Ui.dp(context,48),Gravity.CENTER))
+                },LinearLayout.LayoutParams(Ui.dp(context,80),Ui.dp(context,80)).apply { marginEnd=Ui.dp(context,20) })
+            } else addView(Ui.icon(context,R.drawable.ic_screen,48),LinearLayout.LayoutParams(Ui.dp(context,48),Ui.dp(context,48)).apply { marginEnd=Ui.dp(context,16) })
+            addView(Ui.text(context,website ?: app?.let { appName(context,it) } ?: "Your app",30f,true),LinearLayout.LayoutParams(0,-2,1f))
+        }
+        val sheet=Ui.flow(context,null,overlay=true,showMascot=false)
+        sheet.content(LinearLayout(context).apply {
             gravity=Gravity.CENTER_VERTICAL
-            background=Ui.bg(Ui.cream,Ui.dp(context,18).toFloat())
-            setPadding(Ui.dp(context,14),Ui.dp(context,14),Ui.dp(context,14),Ui.dp(context,14))
-            addView(Ui.icon(context,R.drawable.ic_task,36),LinearLayout.LayoutParams(Ui.dp(context,36),Ui.dp(context,36)).apply { marginEnd=Ui.dp(context,12) })
-            addView(column(context).apply {
-                addView(Ui.mutedText(context,"Your goal",15f).apply { setPadding(0,0,0,Ui.dp(context,4)) })
-                addView(Ui.text(context,goal,21f,true).apply { setPadding(0,0,0,0) })
-            },LinearLayout.LayoutParams(0,-2,1f))
-        }
-        val destination=column(context).apply {
-            addView(heading(context,if(app!=null || website!=null) "First, we’ll open" else "Next"))
-            when {
-                website!=null -> addView(LinearLayout(context).apply {
-                    gravity=Gravity.CENTER_VERTICAL
-                    addView(Ui.icon(context,R.drawable.ic_screen,32),LinearLayout.LayoutParams(Ui.dp(context,32),Ui.dp(context,32)).apply { marginEnd=Ui.dp(context,10) })
-                    addView(Ui.text(context,website,19f,true),LinearLayout.LayoutParams(0,-2,1f))
-                })
-                app!=null -> addView(appCard(context,app))
-                else -> addView(Ui.text(context,"Open the app you want help with.",18f))
-            }
-        }
-        val details=column(context).apply {
-            if(summary.isNotBlank()) {
-                addView(heading(context,"The plan"))
-                addView(Ui.text(context,summary,18f))
-            }
-            addView(heading(context,"Shared for this step"))
-            if(sections!=null) addView(information(context,sections,includeRequest=false))
-            else addView(Ui.mutedText(context,"Sharing has not been confirmed for this step.",16f))
-        }
-        return Ui.sheet(context,"Let’s get started",null,true)
-            .content(task)
-            .content(destination)
-            .content(Ui.mutedText(context,"You tap. I guide you.",17f))
-            .content(disclosure(context,"Plan & sharing",details,resource=R.drawable.ic_share))
+            addView(Ui.text(context,"First, we’ll\nopen…",29f,true),LinearLayout.LayoutParams(0,-2,1f))
+            addView(Ui.companionScene(context,R.drawable.figma_ef7e6,116,108,87,96,4f),LinearLayout.LayoutParams(Ui.dp(context,116),Ui.dp(context,116)).apply { marginEnd=-Ui.dp(context,8) })
+        })
+        sheet.content(Ui.note(context,destination).apply { layoutParams=LinearLayout.LayoutParams(-1,-2).apply { marginStart=Ui.dp(context,6); marginEnd=Ui.dp(context,4); topMargin=Ui.dp(context,18); bottomMargin=Ui.dp(context,16) } })
+            .content(heading(context,"Your goal"))
+            .content(Ui.text(context,goal,23f,true))
+            .content(Ui.text(context,"You tap. I guide you.",19f))
+            .content(summary(context,"Plan & sharing","Request · app list") { detailPage(context,"Plan & sharing",sections.orEmpty(),summary,sheet) })
+        return sheet
     }
 
     fun receipt(context:Context,sections:List<Section>?,checking:Boolean=false):Ui.Sheet {
-        val sheet=Ui.sheet(context,"Shared for this step",null,true)
+        val sheet=Ui.flow(context,"Shared for this step",null,true,paper=true)
         return if(sections==null) sheet.content(Ui.text(context,
             if(checking) "Sharing details will appear after this check." else "Sharing has not been confirmed for this step.",18f))
         else sheet.content(information(context,sections,includeRequest=true))
@@ -200,20 +240,24 @@ internal object SharingUi {
         val summary=listOfNotNull(when { apps.size==1 -> appName(context,apps.first()); apps.size>1 -> "${apps.size} apps"; else -> null },preview?.take(48)).joinToString(" · ")
         // Sharing is a disclosure, not another progress indicator.
         val title=when { checking -> "What’s being shared"; sections!=null -> "Shared this step"; else -> "Sharing details" }
-        return Ui.actionCard(context,title,summary.takeIf { !checking && it.isNotBlank() },resource=R.drawable.ic_share,soft=false,action=open).apply {
-            minimumHeight=Ui.dp(context,48)
-            setPadding(Ui.dp(context,10),Ui.dp(context,6),Ui.dp(context,10),Ui.dp(context,6))
-            val icon=getChildAt(0)
-            icon.layoutParams=(icon.layoutParams as LinearLayout.LayoutParams).apply { width=Ui.dp(context,28); height=Ui.dp(context,28) }
-            val words=getChildAt(1) as LinearLayout
-            (words.getChildAt(0) as TextView).apply {
-                textSize=16f*Ui.scale(context); setTextColor(Ui.muted); typeface=Ui.medium
-                maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
-            }
-            (getChildAt(childCount-1) as TextView).setTextColor(Ui.muted)
-            contentDescription=listOf(title,summary).filter(String::isNotBlank).joinToString(", ")+", show details"
-        }
+        return summary(context,title,summary,open)
     }
+
+    fun minimized(context:Context,sections:List<Section>,open:()->Unit,stop:()->Unit):View=LinearLayout(context).apply {
+        gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,66)
+        background=Ui.bg(Ui.surface,Ui.dp(context,14).toFloat())
+        setPadding(Ui.dp(context,12),Ui.dp(context,8),Ui.dp(context,8),Ui.dp(context,8))
+        val detail=sections.firstOrNull { it.title=="Buttons and settings" }?.lines?.firstOrNull { it.endsWith("%") }
+            ?: sections.flatMap { it.apps }.firstOrNull()?.let { appName(context,it) }.orEmpty()
+        addView(Ui.artwork(context,R.drawable.figma_e3d6c,18),LinearLayout.LayoutParams(Ui.dp(context,18),Ui.dp(context,18)).apply { marginEnd=Ui.dp(context,8) })
+        addView(column(context).apply {
+            addView(Ui.text(context,"Shared this step",16f,true).apply { setTextColor(Ui.green); setPadding(0,0,0,Ui.dp(context,4)); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
+            addView(Ui.text(context,detail,15f).apply { setPadding(0,0,0,0); maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
+            isClickable=true; isFocusable=true; setOnClickListener { open() }
+        },LinearLayout.LayoutParams(0,-2,1f))
+        addView(Ui.textButton(context,"Stop",stop).apply { textSize=16f*Ui.scale(context); setTextColor(Ui.stopInk); setPadding(Ui.dp(context,8),0,Ui.dp(context,8),0) },LinearLayout.LayoutParams(-2,-2))
+    }
+
     fun sections(payload:JSONObject):List<Section> {
         fun JSONObject.words(key:String)=optString(key,"").takeIf { it.isNotBlank() }.orEmpty()
         fun JSONObject.lines(key:String):List<String> {

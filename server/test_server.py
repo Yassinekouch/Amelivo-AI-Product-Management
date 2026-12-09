@@ -39,6 +39,27 @@ class PlanningTests(unittest.TestCase):
         with patch.object(m, "model_json", return_value=json.dumps(self.plan(app_package="", clarification="Which app would you like help with?"))):
             self.assertTrue(m.plan_task(self.data())["clarification"])
 
+    def test_clarification_does_not_require_invented_milestones(self):
+        plan=self.plan(app_package="",clarification="Which app would you like help with?",subgoals=[])
+        with patch.object(m,"model_json",return_value=json.dumps(plan)) as model:
+            result=m.plan_task(self.data(),with_subgoals=True)
+        self.assertEqual(result["subgoals"],[])
+        self.assertTrue(result["clarification"])
+        model.assert_called_once()
+
+    def test_invalid_model_output_gets_one_bounded_repair_attempt(self):
+        for invalid in ("not JSON",json.dumps(self.plan(app_package="org.not.installed")),json.dumps(self.plan(subgoals=[]))):
+            with self.subTest(invalid=invalid), patch.object(m,"model_json",side_effect=[invalid,json.dumps(self.plan())]) as model:
+                result=m.plan_task(self.data(),with_subgoals=True)
+                self.assertEqual(result["app_package"],"org.example.unseen")
+                self.assertEqual(model.call_count,2)
+                self.assertIn("previous response failed validation",model.call_args.args[0])
+
+    def test_repair_cannot_bypass_destination_validation_or_loop_forever(self):
+        with patch.object(m,"model_json",return_value=json.dumps(self.plan(app_package="org.not.installed"))) as model:
+            with self.assertRaises(ValueError): m.plan_task(self.data())
+        self.assertEqual(model.call_count,2)
+
     def test_planning_rejects_private_conversation_before_model_call(self):
         data = self.data() | {"conversation": ["My password is secret"]}
         with patch.object(m, "model_json") as model, self.assertRaises(ValueError):

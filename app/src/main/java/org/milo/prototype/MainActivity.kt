@@ -15,19 +15,51 @@ import android.widget.ScrollView
 import android.widget.Toast
 
 class MainActivity : Activity() {
+    private var draft=""
+    private var composing=false
+    private var reviewing=false
+    private var voiceStatus=""
+    private lateinit var voice:VoiceInput
+    private var voiceLabel:TextView?=null
+    private var voiceHint:TextView?=null
+    private var voiceStatusView:TextView?=null
+    private var draftInput:android.widget.EditText?=null
+    private fun updateVoiceUi() {
+        voiceLabel?.text=if(voice.listening) "Finish speaking" else if(composing) "Tap to speak" else "Talk to me"
+        voiceHint?.text=if(voice.listening) "Tap when you’re done" else if(composing) "Say what you need" else "Tap to speak"
+        voiceStatusView?.apply { text=voiceStatus; visibility=if(voiceStatus.isBlank()) android.view.View.GONE else android.view.View.VISIBLE }
+    }
+    private fun openInline( speak:Boolean ) {
+        composing=true; reviewing=false
+        render()
+        draftInput?.let { input -> input.post { input.requestRectangleOnScreen(android.graphics.Rect(0,0,input.width,input.height),false) } }
+        if(speak) voice.toggle() else { voice.cancel(); voiceStatus=""; updateVoiceUi(); draftInput?.requestFocus() }
+    }
     private var waiting=false
+    private var pendingVoice=false
     private var pending:String?=null
     private var pendingExampleGoal:String?=null
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        draft=savedInstanceState?.getString("draft").orEmpty()
+        composing=savedInstanceState?.getBoolean("composing") ?: false
+        reviewing=savedInstanceState?.getBoolean("reviewing") ?: false
+        voice=VoiceInput(this,{ value -> voiceStatus=value; updateVoiceUi() },{ words ->
+            draft=words; composing=true; reviewing=true; render()
+        })
         waiting=savedInstanceState?.getBoolean("waiting") ?: false
+        pendingVoice=savedInstanceState?.getBoolean("pendingVoice") ?: false
         pending=savedInstanceState?.getString("pending")
         pendingExampleGoal=savedInstanceState?.getString("pendingExampleGoal")
         render()
     }
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString("draft",draft)
+        outState.putBoolean("composing",composing)
+        outState.putBoolean("reviewing",reviewing)
         outState.putBoolean("waiting",waiting)
+        outState.putBoolean("pendingVoice",pendingVoice)
         outState.putString("pending",pending)
         outState.putString("pendingExampleGoal",pendingExampleGoal)
     }
@@ -35,49 +67,167 @@ class MainActivity : Activity() {
         super.onResume()
         window.decorView.postDelayed({
             if(isFinishing) return@postDelayed
-            render()
+            if(!voice.listening && currentFocus !is android.widget.EditText) render()
             val goal=pendingExampleGoal
-            if(waiting && goal!=null && AmelivoService.instance!=null) {
+            if(waiting && AmelivoService.instance!=null) {
                 waiting=false
-                startHelp(goal)
+                startHelp(goal,voice=pendingVoice)
             }
         },400)
     }
     private fun render() {
-        val running=AmelivoService.instance?.active==true
+        voiceLabel=null; voiceHint=null; voiceStatusView=null; draftInput=null
         val page=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Ui.cream) }
         page.setOnApplyWindowInsetsListener { view,insets -> view.setPadding(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom); insets }
-        // Header: wordmark and a clearly labelled settings pill.
-        val header=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context,22),Ui.dp(context,10),Ui.dp(context,16),Ui.dp(context,4)) }
-        header.addView(Ui.badge(this,"☀️",Ui.sunSoft,40),LinearLayout.LayoutParams(Ui.dp(this,40),Ui.dp(this,40)).apply { marginEnd=Ui.dp(this@MainActivity,10) })
-        header.addView(Ui.text(this,"Amelivo",22f,true).apply { setPadding(0,0,0,0) },LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(Ui.styled(this,"Settings",Ui.Style.SECONDARY) { preferences() }.apply {
-            textSize=16f*Ui.scale(context); minHeight=Ui.dp(context,48); setPadding(Ui.dp(context,18),Ui.dp(context,8),Ui.dp(context,18),Ui.dp(context,8))
-        },LinearLayout.LayoutParams(-2,-2))
+        Ui.initialize(this)
+        val header=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context,24),Ui.dp(context,8),Ui.dp(context,24),0) }
+        header.addView(Ui.artwork(this,R.drawable.figma_98321,28),LinearLayout.LayoutParams(Ui.dp(this,28),Ui.dp(this,28)).apply { marginEnd=Ui.dp(this@MainActivity,8) })
+        header.addView(Ui.text(this,"Amelivo",24f,true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END },LinearLayout.LayoutParams(0,-2,1f))
+        header.addView(Ui.textButton(this,"Settings") { preferences() }.apply { textSize=19f*Ui.scale(context) },LinearLayout.LayoutParams(-2,-2))
         page.addView(header)
         val scroll=ScrollView(this).apply { isFillViewport=true; isVerticalScrollBarEnabled=false }
-        val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(Ui.dp(context,22),Ui.dp(context,8),Ui.dp(context,22),Ui.dp(context,28)) }
-        body.addView(Ui.eyebrow(this,greeting()).apply { setPadding(Ui.dp(context,4),Ui.dp(context,10),0,0) })
-        // Hero card with the companion sitting in a warm sun.
-        val card=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_HORIZONTAL; background=Ui.surface(context); elevation=Ui.dp(context,2).toFloat(); setPadding(Ui.dp(context,22),Ui.dp(context,28),Ui.dp(context,22),Ui.dp(context,22)) }
-        val sun=FrameLayout(this).apply { background=Ui.circle(Ui.sunSoft) }
-        sun.addView(CompanionView(this),FrameLayout.LayoutParams(Ui.dp(this,104),Ui.dp(this,104),Gravity.CENTER))
-        card.addView(sun,LinearLayout.LayoutParams(Ui.dp(this,120),Ui.dp(this,120)))
-        card.addView(Ui.text(this,"A little help,\none step at a time.",28f,true).apply { gravity=Gravity.CENTER; setPadding(0,Ui.dp(context,16),0,Ui.dp(context,4)) })
-        card.addView(Ui.mutedText(this,"What would you like to do?",19f).apply { gravity=Gravity.CENTER })
-        val start=Ui.button(this,if(running) "Tell me your goal" else "Start help",true) {
-            startHelp()
-        }.apply { minHeight=Ui.dp(context,68); textSize=21f*Ui.scale(context) }
-        card.addView(start,LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,18) })
-        card.addView(Ui.actionCard(this,"Try an example",resource=R.drawable.ic_task,soft=false) { examples() },LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,10) })
-        body.addView(card,LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,10) })
-        // Reassurance line, shown as a status chip.
-        val status=if(running) Ui.chip(this,"Help is on · You can stop anytime",Ui.successSoft,Ui.success,Ui.success) else Ui.chip(this,"You make every tap.",Ui.pale,Ui.green)
-        body.addView(status,LinearLayout.LayoutParams(-2,-2).apply { gravity=Gravity.CENTER_HORIZONTAL; topMargin=Ui.dp(this@MainActivity,18) })
-        if(running) body.addView(Ui.button(this,"Stop") { AmelivoService.instance?.stopSession(); render() },LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@MainActivity,18) })
+        val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; clipToPadding=false; clipChildren=false; setPadding(Ui.dp(context,24),Ui.dp(context,16),Ui.dp(context,24),Ui.dp(context,24)) }
+        val next=if(composing) Ui.button(this,"Continue",true) {
+            if(draft.isNotBlank()) {
+                voice.cancel()
+                if(reviewing) startHelp(draft.trim()) else showDraftReview()
+            }
+        }.apply { Ui.setEnabled(this,draft.isNotBlank()) } else null
+        if(!composing) {
+            val hero=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; clipChildren=false }
+            hero.addView(Ui.companionScene(this,R.drawable.figma_8f0b7,132,128,93,103,4f),LinearLayout.LayoutParams(Ui.dp(this,86),Ui.dp(this,147)))
+            hero.addView(Ui.note(this,LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL
+                setPadding(Ui.dp(context,20),Ui.dp(context,10),Ui.dp(context,16),Ui.dp(context,12))
+                addView(Ui.mutedText(context,greeting(),17f).apply { typeface=Ui.heavy; setPadding(0,0,0,Ui.dp(context,5)) })
+                addView(Ui.text(context,"How can I\nhelp today?",29f,true).apply { setPadding(0,0,0,0); setLineSpacing(0f,1f) })
+            }).apply { minimumHeight=Ui.dp(context,137) },LinearLayout.LayoutParams(0,-2,1f))
+            body.addView(hero)
+        } else {
+            body.addView(Ui.text(this,if(reviewing) "Is this what you need?" else "What do you need?",30f,true))
+            body.addView(Ui.mutedText(this,if(reviewing) "Check or change your request." else "Tell me in your own words.",19f))
+        }
+        if(!reviewing || !composing) {
+            val talk=Ui.voiceEntry(this,if(voice.listening) "Finish speaking" else if(composing) "Tap to speak" else "Talk to me",
+                if(voice.listening) "Tap when you’re done" else if(composing) "Say what you need" else "Tap to speak",small=!composing) {
+                if(voice.listening) voice.toggle() else openInline(true)
+            }
+            voiceLabel=((talk.getChildAt(1) as LinearLayout).getChildAt(0) as TextView)
+            voiceHint=((talk.getChildAt(1) as LinearLayout).getChildAt(1) as TextView)
+            body.addView(talk)
+        }
+        if(!composing) {
+            body.addView(LinearLayout(this).apply {
+                gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,65)
+                background=Ui.pressable(context,Ui.surface,18,stroke=android.graphics.Color.rgb(209,198,176))
+                setPadding(Ui.dp(context,21),Ui.dp(context,12),Ui.dp(context,16),Ui.dp(context,12))
+                addView(Ui.artwork(context,R.drawable.figma_2356d,32),LinearLayout.LayoutParams(Ui.dp(context,32),Ui.dp(context,32)).apply { marginEnd=Ui.dp(context,22) })
+                addView(Ui.text(context,"Type instead",22f,true),LinearLayout.LayoutParams(0,-2,1f))
+                addView(Ui.artwork(context,R.drawable.figma_28429,23))
+                isClickable=true; isFocusable=true; setOnClickListener { openInline(false) }
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,9) }
+            })
+            body.addView(Ui.mutedText(this,"A few things to try",20f).apply { typeface=Ui.heavy; setPadding(0,Ui.dp(context,20),0,Ui.dp(context,10)) })
+            body.addView(LinearLayout(this).apply {
+                gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,91)
+                background=Ui.pressable(context,android.graphics.Color.rgb(246,235,210),19)
+                setPadding(Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12))
+                addView(Ui.text(context,"Aa",32f,true).apply { gravity=Gravity.CENTER; setTextColor(Ui.green); background=Ui.bg(Ui.surface,Ui.dp(context,15).toFloat()) },LinearLayout.LayoutParams(Ui.dp(context,64),Ui.dp(context,64)).apply { marginEnd=Ui.dp(context,14) })
+                addView(LinearLayout(context).apply { orientation=LinearLayout.VERTICAL; addView(Ui.text(context,"Make text bigger",22f,true).apply { setPadding(0,0,0,0) }); addView(Ui.mutedText(context,"Read more easily",17f)) },LinearLayout.LayoutParams(0,-2,1f))
+                addView(Ui.artwork(context,R.drawable.figma_5f4b6,22))
+                isClickable=true; isFocusable=true; setOnClickListener { draft="Make the text bigger"; showDraftReview() }
+            })
+            body.addView(LinearLayout(this).apply {
+                gravity=Gravity.CENTER_VERTICAL
+                fun item(label:String,icon:Int,goal:String) {
+                    addView(LinearLayout(context).apply {
+                        gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,62); isClickable=true; isFocusable=true
+                        addView(FrameLayout(context).apply {
+                            background=Ui.bg(android.graphics.Color.rgb(232,239,244),Ui.dp(context,10).toFloat())
+                            addView(Ui.artwork(context,icon,22),FrameLayout.LayoutParams(Ui.dp(context,22),Ui.dp(context,22),Gravity.CENTER))
+                        },LinearLayout.LayoutParams(Ui.dp(context,34),Ui.dp(context,34)).apply { marginEnd=Ui.dp(context,6) })
+                        addView(Ui.text(context,label,17f,true),LinearLayout.LayoutParams(0,-2,1f))
+                        setOnClickListener { draft=goal; showDraftReview() }
+                    },LinearLayout.LayoutParams(0,-2,1f))
+                }
+                item("Train ticket",R.drawable.figma_b1602,"Help me book a train ticket")
+                item("Book a flight",R.drawable.figma_0c69f,"Help me book a flight")
+            })
+            body.addView(Ui.divider(this))
+            body.addView(LinearLayout(this).apply {
+                gravity=Gravity.CENTER_VERTICAL
+                addView(Ui.artwork(context,R.drawable.figma_17eea,23),LinearLayout.LayoutParams(Ui.dp(context,23),Ui.dp(context,23)).apply { marginEnd=Ui.dp(context,10) })
+                addView(Ui.mutedText(context,"You make every tap.",17f))
+            })
+        } else if(reviewing) {
+            body.addView(LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL; minimumHeight=Ui.dp(context,130)
+                background=Ui.pressable(context,Ui.surface,18)
+                setPadding(Ui.dp(context,17),Ui.dp(context,14),Ui.dp(context,17),Ui.dp(context,14))
+                addView(Ui.text(context,draft,22f),LinearLayout.LayoutParams(-1,-2))
+                addView(Ui.mutedText(context,"Your request",16f).apply { setPadding(0,Ui.dp(context,24),0,0) })
+                isClickable=true; isFocusable=true; setOnClickListener { openInline(false) }
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,20); bottomMargin=Ui.dp(context,17) }
+            })
+            body.addView(LinearLayout(this).apply {
+                gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,69); background=Ui.pressable(context,Ui.yellow,18)
+                setPadding(Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12))
+                addView(FrameLayout(context).apply {
+                    background=Ui.circle(android.graphics.Color.rgb(255,235,181))
+                    addView(Ui.artwork(context,R.drawable.figma_3c00a,22),FrameLayout.LayoutParams(Ui.dp(context,22),Ui.dp(context,22),Gravity.CENTER))
+                },LinearLayout.LayoutParams(Ui.dp(context,45),Ui.dp(context,45)).apply { marginEnd=Ui.dp(context,15) })
+                addView(Ui.text(context,"Speak again",21f,true))
+                isClickable=true; isFocusable=true; setOnClickListener { openInline(true) }
+            })
+            body.addView(LinearLayout(this).apply {
+                gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,54)
+                addView(Ui.artwork(context,R.drawable.figma_2b3c8,24),LinearLayout.LayoutParams(Ui.dp(context,24),Ui.dp(context,24)).apply { marginStart=Ui.dp(context,12); marginEnd=Ui.dp(context,15) })
+                addView(Ui.text(context,"Edit by typing",19f,true).apply { setTextColor(Ui.green) })
+                isClickable=true; isFocusable=true; setOnClickListener { openInline(false) }
+            })
+        } else {
+            val input=Ui.input(this,"Or type your request…",2).apply {
+                isSaveEnabled=false; importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                filters=arrayOf(android.text.InputFilter.LengthFilter(500))
+                textSize=20f*Ui.scale(context); minimumHeight=Ui.dp(context,103); setText(draft)
+                background=Ui.outlined(context,Ui.surface,18,android.graphics.Color.rgb(204,194,176))
+            }
+            draftInput=input; body.addView(input)
+            voiceStatusView=Ui.mutedText(this,voiceStatus,17f).apply { visibility=if(voiceStatus.isBlank()) android.view.View.GONE else android.view.View.VISIBLE; accessibilityLiveRegion=android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE }
+            body.addView(voiceStatusView)
+            input.addTextChangedListener(object:android.text.TextWatcher {
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { draft=s?.toString().orEmpty(); Ui.setEnabled(next!!,draft.isNotBlank()) }
+                override fun afterTextChanged(s:android.text.Editable?) {}
+            })
+            body.addView(Ui.mutedText(this,"Ideas",17f).apply { typeface=Ui.heavy; setPadding(0,Ui.dp(context,10),0,0) })
+            listOf("Make the text bigger","Send a photo to my family","Find a bus timetable").forEach { idea ->
+                body.addView(Ui.idea(this,idea) { draft=idea; showDraftReview() })
+            }
+        }
         scroll.addView(body); page.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        if(composing) page.addView(LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; setPadding(Ui.dp(context,24),0,Ui.dp(context,24),Ui.dp(context,10))
+            addView(next)
+            addView(LinearLayout(context).apply {
+                addView(Ui.textButton(context,"Cancel") { voice.cancel(); composing=false; reviewing=false; voiceStatus=""; render() },LinearLayout.LayoutParams(0,-2,1f))
+                addView(Ui.textButton(context,"Stop") { voice.cancel(); composing=false; reviewing=false; AmelivoService.instance?.stopWithFeedback(); render() }.apply { setTextColor(Ui.stopInk) },LinearLayout.LayoutParams(0,-2,1f))
+            })
+        })
         setContentView(page)
     }
+    private fun showDraftReview() {
+        if(draft.isBlank()) return
+        voice.cancel(); composing=true; reviewing=true
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken,0)
+        render()
+    }
+    override fun onPause() {
+        if(voice.listening) voiceStatus="Microphone off. Your words stay here."
+        voice.cancel()
+        super.onPause()
+    }
+    override fun onDestroy() { voice.cancel(); super.onDestroy() }
     private fun greeting()=when(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) { in 5..11 -> "Good morning"; in 12..17 -> "Good afternoon"; else -> "Good evening" }
     private fun examples() {
         val sheet=Ui.sheet(this,"What would you like help with?","Pick one to try. Amelivo explains each screen while you tap.")
@@ -90,7 +240,8 @@ class MainActivity : Activity() {
         }
         sheet.footer("Back" to {}).show()
     }
-    private fun startHelp(exampleGoal:String?=null) {
+    private fun startHelp(exampleGoal:String?=null,voice:Boolean=false) {
+        pendingVoice=voice
         pending=null
         pendingExampleGoal=exampleGoal
         val service=AmelivoService.instance
@@ -133,13 +284,14 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==20) { voice.permissionResult(grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED); return }
         if(requestCode==4) { AmelivoService.instance?.notification(); afterStart() }
     }
     private fun afterStart() {
         val exampleGoal=pendingExampleGoal.orEmpty()
         pendingExampleGoal=null
         if(pending!=null) openTask(pending!!)
-        else { render(); AmelivoService.instance?.askTask(exampleGoal) }
+        else { val voice=pendingVoice; pendingVoice=false; render(); if(voice) AmelivoService.instance?.askTaskByVoice() else AmelivoService.instance?.askTask(exampleGoal) }
     }
     private fun beginTask(task:String) {
         pendingExampleGoal=null
