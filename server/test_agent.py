@@ -35,6 +35,22 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(reply["trace"], ["plan"])
         self.assertIn(reply["session"], m.AGENT.sessions)
 
+    def test_verified_completion_is_terminal_until_a_new_task(self):
+        done = dict(STEP, answer="Your alarm is saved.", target="", action="explain",
+                    status="complete", evidence=["Alarm saved"])
+        with patch.object(m, "generate", return_value=done) as generate:
+            first = m.AGENT.handle(self.screen(None, {"type": "start", "goal": "Set an alarm", "on_current_screen": True}))
+            for event in ({"type": "screen"}, {"type": "tool_result", "outcome": "check"},
+                          {"type": "user_message", "message": "done"}):
+                reply = m.AGENT.handle(self.screen(first["session"], event))
+                self.assertEqual(reply["tool"], "finish")
+                self.assertEqual(reply["args"], first["args"])
+            self.assertEqual(generate.call_count, 1)
+            fresh = m.AGENT.handle(self.screen(None, {"type": "start", "goal": "Another task", "on_current_screen": True}))
+            self.assertNotEqual(fresh["session"], first["session"])
+            ended = m.AGENT.handle(self.screen(first["session"], {"type": "end"}))
+            self.assertEqual(ended["tool"], "none")
+
     def test_start_with_missing_detail_asks_the_person(self):
         reply = self.start(dict(PLAN, clarification="What time should the alarm ring?"))
         self.assertEqual(reply["tool"], "ask_user")
@@ -68,7 +84,8 @@ class AgentTests(unittest.TestCase):
     def test_slider_baseline_survives_overlay_and_finishes_after_measured_change(self):
         label, task = "Media volume", "Lower the media volume"
         move = proposal(label, answer=f"Move ‘{label}’ gently to the left.")
-        replies = [contract(label, "decrease"), move, review(), move, review(), move, review(), proposal("", "explain", "complete"), review(True, label, 40)]
+        replies = [contract(label, "decrease"), move, review(), review(), move, review(), review(), move, review(),
+                   review(True, label, 40, completion_valid=True, completion_message="Your volume is now lower.")]
         def snapshot(session, event, position):
             visible = position is not None
             return self.screen(session, event, package="com.android.settings", labels=[label] if visible else ["System tip"], controls=[label] if visible else [], sliders=[label] if visible else [], slider_positions={label: position} if visible else {})
@@ -91,6 +108,33 @@ class AgentTests(unittest.TestCase):
                                                labels=["Alarm", "Optional system tip"], controls=["Alarm"]))
         self.assertEqual(result["tool"], "show_step")
         self.assertIn("does not prove", guide.call_args.args[0]["agent_plan"]["last_step_observation"])
+
+    def test_failed_review_never_rebases_the_task_to_the_latest_adjustment(self):
+        for label in ("Font size", "Media volume", "Unseen dial 932"):
+            with self.subTest(label=label):
+                m.AGENT.sessions.clear()
+                move = proposal(label, answer=f"Move ‘{label}’ gently to the right.")
+                decisions = [contract(label), move, review(), "invalid JSON", "invalid JSON", "invalid JSON",
+                             review(True, label, 40, completion_valid=True, completion_message="Your setting is now higher.")]
+                def snapshot(value, session=""):
+                    return self.screen(session, {"type": "screen"} if session else
+                                       {"type": "start", "goal": "Increase the requested setting", "on_current_screen": True},
+                                       package="org.example.anything", labels=[label], controls=[label],
+                                       sliders=[label], slider_positions={label: value})
+                with patch.object(m, "model_json", side_effect=[x if isinstance(x, str) else json.dumps(x) for x in decisions]) as model:
+                    first = m.AGENT.handle(snapshot(17))
+                    session = first["session"]
+                    failed = m.AGENT.handle(snapshot(50, session))
+                    self.assertTrue(failed["args"]["recovery"])
+                    self.assertEqual(m.AGENT.sessions[session].task_state["baseline"][0]["value"], 17)
+                    # 40 is lower than the last screen's 50, but still greater than
+                    # the ORIGINAL 17. Only the original task baseline may decide it.
+                    done = m.AGENT.handle(snapshot(40, session))
+                    self.assertEqual(done["tool"], "finish")
+                    data = json.loads(model.call_args.args[1])
+                    self.assertEqual(data["criterion_measurements"][0]["initial"], 17)
+                    self.assertEqual(data["previous_observation"]["slider_positions"][label], 50)
+                    self.assertEqual(data["criterion_measurements"][0]["current"], 40)
 
     def test_repeated_failure_triggers_reflection_and_memory(self):
         session = self.start()["session"]
@@ -176,7 +220,11 @@ class AgentTests(unittest.TestCase):
         package, title, goal = "com.google.android.calendar", "Team sync", "Create an event called Team sync at 10:00 AM"
         observed = dict(package=package, labels=["Title", "Focused field: Title", "Save"], controls=["Title", "Save"], fields=["Title"])
         done = proposal("", "explain", "complete", answer="The event was saved.", evidence=[title, "10:00 AM"])
-        replies = [contract("", "observed"), proposal("Title", "write", answer="Write ‘Team sync’ in ‘Title’."), review(), done, review(step_valid=False, reason="An available save action is not a saved result."), proposal("Save", "tap", answer="Tap ‘Save’ to save this event."), review(), done, review(True, checks=[{"id": "one", "satisfied": True, "evidence": [title, "10:00 AM"]}])]
+        replies = [contract("", "observed"), proposal("Title", "write", answer="Write ‘Team sync’ in ‘Title’."), review(),
+                   review(), done, review(step_valid=False, reason="An available save action is not a saved result."),
+                   proposal("Save", "tap", answer="Tap ‘Save’ to save this event."), review(),
+                   review(True, completion_valid=True, completion_message="The event was saved.",
+                          checks=[{"id": "one", "satisfied": True, "evidence": [title, "10:00 AM"]}])]
         with patch.object(m, "model_json", side_effect=[json.dumps(x) for x in replies]):
             first = m.AGENT.handle(self.screen(None, {"type": "start", "goal": goal, "on_current_screen": True}, **observed)); session = first["session"]
             self.assertEqual(first["args"]["action"], "write")

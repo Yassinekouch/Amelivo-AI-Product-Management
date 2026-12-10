@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PROVIDER = os.environ.get("AMELIVO_PROVIDER", "ollama")
 MODEL = os.environ.get("AMELIVO_MODEL", {"ollama": "qwen2.5:7b", "agnes": "agnes-2.5-flash"}.get(PROVIDER, ""))
 TOKEN = os.environ.get("AMELIVO_SERVER_TOKEN", "")
-VERSION = 61
+VERSION = 68
 LOCK = threading.BoundedSemaphore(1)
 BLOCKED = ("bank", "wallet", "finance", "payment", "password", "authenticator", "health", "medical", "whatsapp", "telegram", "messaging", "messenger", "gmail", "outlook", "threema", "signal", "facebook.orca", "protonmail")
 PRIVATE = re.compile(r"\b(password|passcode|passkey|pin code|card number|security code|cvv|iban|banking|bank account|medical|patient|diagnosis|inbox|private message|mot de passe|passwort|numéro de carte|kartennummer)\b", re.I)
@@ -223,7 +223,7 @@ possible. No credentials or private details in a URL. The person approves openin
 Return desired_result as the actual outcome, summary as a short friendly overview and subgoals
 as 1-6 concise milestones when choosing a destination. When asking a clarification instead,
 subgoals may be empty. These are a proposal, never evidence of completed actions. Use the
-person's language, with no technical terms. Keep the overview to one or two warm, natural sentences
+English regardless of the phone or request language, with no technical terms. Preserve exact app names. Keep the overview to one or two warm, natural sentences
 under 35 words; do not repeat the goal or list numbered steps in summary. Sound encouraging and
 respectful, without baby talk, routine praise or repeated reassurance. Keep detailed steps in
 subgoals. Do not operate the phone or claim to have done so."""

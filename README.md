@@ -2,9 +2,21 @@
 
 Amelivo is a university course project that helps older adults use Android apps. Tell it what you want to do, such as “Make the text bigger.” It reads the current screen, suggests one step, and highlights the control when it can locate it. You perform the taps, typing, and gestures yourself.
 
-This README describes **`guidance-sharing-updates`**, with the general guidance pipeline in gateway 56. Agent mode remembers the task and checks observed changes. The [v0.4.0 release](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/tag/v0.4.0) is an older build. Build this branch from source to try the current pipeline.
+This README describes **`mobile-direct-ai`**. New installations can run the Agent on the phone and connect directly to an HTTPS model API. The computer-gateway option remains available. The [v0.4.0 release](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/tag/v0.4.0) is an older build.
 
-## How Agent mode works
+## Test on another person's phone
+
+Build `:app:assembleDebug` and send `app/build/outputs/apk/debug/app-debug.apk` to the tester. This branch supports Android 9+ on **64-bit ARM phones** (and x86_64 emulators). The APK includes the Python runtime; the tester does not install Python or connect a computer.
+
+In **Settings → AI connection**, enter the HTTPS API base address, model name and API key. Tap **Check connection**, then **Save and finish**. The service must support OpenAI-compatible `/chat/completions` with system messages and JSON text responses. There is no shared key in the APK: each tester configures a key on their own phone. Requests use that account's quota. See [phone setup and testing](docs/MOBILE_TESTING.md).
+
+```text
+Android App + embedded Agent/Generator → HTTPS model API
+```
+
+Direct mode bundles the existing `agent.py`, `generation.py` and validators from `milo_server.py` at build time. It starts no HTTP server. Task state remains in phone RAM; Android Keystore encrypts the saved API key. A stopped or expired session loses its state, and an Android process restart starts fresh. Direct-provider retention follows the selected provider's policy; the app does not assume zero retention. Sharing details include previous observations and task measurements when sent again to the model.
+
+## How Agent mode works with an optional computer gateway
 
 ```text
 Android App → Python gateway on your computer → Ollama or Agnes
@@ -34,7 +46,7 @@ You need Python 3.10 or newer, Android Studio with SDK 37 and Android SDK Platfo
 From a clone of the repository, run these commands in PowerShell:
 
 ```powershell
-git switch guidance-sharing-updates
+git switch mobile-direct-ai
 
 # Use the actual SDK Location shown in Android Studio's SDK Manager.
 $env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"

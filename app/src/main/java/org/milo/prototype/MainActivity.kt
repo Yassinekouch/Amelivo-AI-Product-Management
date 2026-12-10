@@ -241,6 +241,10 @@ class MainActivity : Activity() {
         sheet.footer("Back" to {}).show()
     }
     private fun startHelp(exampleGoal:String?=null,voice:Boolean=false) {
+        if(AiConfig.token(this).isEmpty()) {
+            Toast.makeText(this,"Connect your AI service once to begin.",Toast.LENGTH_LONG).show()
+            startActivity(Intent(this,AiSettingsActivity::class.java)); return
+        }
         pendingVoice=voice
         pending=null
         pendingExampleGoal=exampleGoal

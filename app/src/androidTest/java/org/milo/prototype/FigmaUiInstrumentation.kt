@@ -136,9 +136,41 @@ class FigmaUiInstrumentation:Instrumentation() {
         shot("note-hidden")
         val shortcut=nodes().first { it.contentDescription?.toString()=="Show Amelivo help" }
         require(shortcut.performAction(Node.ACTION_CLICK))
+        var stableWindow:android.view.View?=null
+        var detached=0
+        runOnMainSync {
+            stableWindow=state("overlay") as android.view.View
+            stableWindow!!.addOnAttachStateChangeListener(object:android.view.View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view:android.view.View) {}
+                override fun onViewDetachedFromWindow(view:android.view.View) { detached++ }
+            })
+        }
         runOnMainSync { set("busy",true); service.refreshOverlay() }
         await("Checking has one waiting message and no step action") { has("Checking this step…") && has("One moment, please.") && !has("I’ve done it") && !has("More help") }
         shot("note-checking")
+        runOnMainSync {
+            require(state("overlay")===stableWindow && stableWindow!!.isAttachedToWindow) { "Checking must keep the guide window attached" }
+            // New updates may arrive before a resize animation finishes.
+            set("busy",false); set("last","Choose the next item."); service.refreshOverlay()
+            set("busy",true); service.refreshOverlay()
+            set("busy",false); set("last","Choose the item you want to change."); service.refreshOverlay()
+            require(state("overlay")===stableWindow && detached==0) { "Rapid updates detached the guide" }
+        }
+        SystemClock.sleep(400)
+        runOnMainSync {
+            val host=stableWindow as GuideOverlayWindow
+            require(!host.transitionRunning && host.alpha==1f && host.childCount==1) { "Only the latest complete guide should remain after a transition" }
+        }
+        val preferences=targetContext.getSharedPreferences("preferences",0)
+        val originalMotion=preferences.getBoolean("animation",true)
+        try {
+            preferences.edit().putBoolean("animation",false).commit()
+            runOnMainSync {
+                set("busy",true); service.refreshOverlay()
+                val host=state("overlay") as GuideOverlayWindow
+                require(host===stableWindow && !host.transitionRunning && host.alpha==1f) { "Reduced motion must update immediately without detaching" }
+            }
+        } finally { preferences.edit().putBoolean("animation",originalMotion).commit() }
         runOnMainSync { set("busy",false); set("finishingTask",true); set("taskActive",false); set("last","Your task is done."); service.refreshOverlay() }
         await("Completion offers another task without More help or Stop") {
             val completed=nodes().firstOrNull { it.isVisibleToUser && it.text?.toString()=="Task complete" }
@@ -147,6 +179,11 @@ class FigmaUiInstrumentation:Instrumentation() {
             }
         }
         shot("note-complete")
+        runOnMainSync {
+            require(state("overlay")===stableWindow && detached==0) { "Completion detached the guide window" }
+            service.stopSession()
+            require(state("overlay")==null) { "Stop must remove the guide immediately" }
+        }
     }
     private fun state(name:String):Any? = AmelivoService::class.java.getDeclaredField(name).apply { isAccessible=true }.get(AmelivoService.instance)
     private fun launch() { targetContext.startActivity(Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); SystemClock.sleep(1500) }

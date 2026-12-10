@@ -43,14 +43,14 @@ class HttpAgentTests(unittest.TestCase):
                 "controls": ["Control Z"], "sliders": ["Control Z"], "slider_positions": {"Control Z": position}}
 
     def test_wire_protocol_retains_baseline_and_independently_verifies_completion(self):
-        replies = [contract(), step(), review(), step("", "explain", "complete"), review(True)]
+        replies = [contract(), step(), review(), review(True, completion_valid=True, completion_message="Your setting is now higher.")]
         with patch.object(m, "model_json", side_effect=[json.dumps(x) for x in replies]) as model:
             status, first = self.post(self.screen(40) | {"event": {"type": "start", "goal": "Increase the requested setting", "on_current_screen": True}})
             self.assertEqual((status, first["tool"]), (200, "show_step"))
             session = first["session"]
             status, last = self.post(self.screen(60) | {"session": session, "event": {"type": "tool_result", "outcome": "check"}})
         self.assertEqual((status, last["tool"]), (200, "finish"))
-        self.assertEqual(model.call_count, 5)
+        self.assertEqual(model.call_count, 4)
         self.assertEqual(m.AGENT.sessions[session].task_state["baseline"][0]["value"], 40)
         self.assertEqual(self.post({"provider": m.PROVIDER, "session": session, "event": {"type": "end"}})[0], 200)
         self.assertNotIn(session, m.AGENT.sessions)

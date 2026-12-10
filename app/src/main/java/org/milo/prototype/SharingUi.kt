@@ -60,6 +60,7 @@ internal object SharingUi {
         addView(content)
     }
     private fun retention(context:Context)=when {
+        AiConfig.direct(context) && !AiConfig.zeroRetention(context) -> "Sent to your chosen AI service"
         BuildConfig.DEBUG || AiConfig.zeroRetention(context) -> "Discarded after the reply"
         AiConfig.provider(context)=="ollama" -> "Handled by your local AI service"
         else -> "Sent to AI help · The service may keep it"
@@ -256,6 +257,40 @@ internal object SharingUi {
             isClickable=true; isFocusable=true; setOnClickListener { open() }
         },LinearLayout.LayoutParams(0,-2,1f))
         addView(Ui.textButton(context,"Stop",stop).apply { textSize=16f*Ui.scale(context); setTextColor(Ui.stopInk); setPadding(Ui.dp(context,8),0,Ui.dp(context,8),0) },LinearLayout.LayoutParams(-2,-2))
+    }
+
+    /** Receipt of the actual model context, including retained observations sent again. */
+    fun modelSections(data:JSONObject):List<Section> {
+        val result=mutableListOf<Section>()
+        fun collect(value:JSONObject,earlier:Boolean=false) {
+            val normalized=JSONObject(value.toString())
+            if(value.has("visible_labels")) normalized.put("labels",value.get("visible_labels"))
+            if(value.has("original_goal")) normalized.put("goal",value.get("original_goal"))
+            if(value.has("human_requests")) normalized.put("user_requests",value.get("human_requests"))
+            result.addAll(sections(normalized).map { if(earlier) it.copy(title="Earlier: "+it.title) else it })
+        }
+        collect(data)
+        data.optJSONObject("observation")?.let { collect(it) }
+        data.optJSONObject("current_observation")?.let { collect(it) }
+        data.optJSONObject("previous_observation")?.let { collect(it,true) }
+        val remembered=mutableListOf<String>()
+        data.optJSONObject("contract")?.let { contract ->
+            remembered.add(contract.optString("goal"))
+            contract.optJSONArray("criteria")?.let { rows -> for(i in 0 until rows.length()) remembered.add(rows.optJSONObject(i)?.optString("description").orEmpty()) }
+        }
+        data.optJSONArray("initial_measurements")?.let { rows -> for(i in 0 until rows.length()) rows.optJSONObject(i)?.let { remembered.add(it.optString("control")+": "+it.optInt("value")+"% (starting position)") } }
+        data.optJSONArray("initial_selections")?.let { rows -> for(i in 0 until rows.length()) rows.optJSONObject(i)?.optJSONArray("evidence")?.let { choices ->
+            for(j in 0 until choices.length()) remembered.add("Starting choice: "+choices.optString(j).removePrefix("Selected: "))
+        } }
+        data.optJSONObject("agent_memory")?.let { memory ->
+            listOf("milestones","notes").forEach { key -> memory.optJSONArray(key)?.let { rows -> for(i in 0 until rows.length()) remembered.add(rows.optString(i)) } }
+            remembered.add(memory.optString("verified_progress")); remembered.add(memory.optString("last_step_observation")); remembered.add(memory.optString("planner_hint"))
+        }
+        data.optJSONArray("recent_steps")?.let { rows -> for(i in 0 until rows.length()) remembered.add(rows.optString(i)) }
+        val history=remembered.filter(String::isNotBlank).distinct()
+        if(history.isNotEmpty()) result.add(Section("","Remembered for this task",history,"Your goal, earlier steps and starting settings sent to help check this step."))
+        data.optJSONObject("proposal")?.optString("answer")?.takeIf(String::isNotBlank)?.let { result.add(Section("","Suggested guidance",listOf(it),"Sent again to check the suggestion.")) }
+        return result
     }
 
     fun sections(payload:JSONObject):List<Section> {

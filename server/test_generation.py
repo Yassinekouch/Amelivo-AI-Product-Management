@@ -167,6 +167,42 @@ class GenerationTests(unittest.TestCase):
         result, _ = self.run_model(ctx, [proposal, incomplete] * 2)
         self.assertNotEqual(result["status"], "complete")
 
+    def test_missing_numeric_proof_repairs_review_without_another_user_adjustment(self):
+        for label in ("Font size", "Media volume", "Unseen control 932"):
+            with self.subTest(label=label):
+                ctx = context(label, 50)
+                ctx["_task_state"] = self.state(label, before=17)
+                proposal = step("", "explain", "complete", answer="Your change is complete.")
+                missing = review(True, label, 50, checks=[{"id": "one", "satisfied": True, "evidence": [label]}])
+                repaired = review(True, label, 50, completion_message="Your change is complete.")
+                result, model = self.run_model(ctx, [proposal, missing, repaired])
+                self.assertEqual(result["status"], "complete")
+                self.assertEqual(model.call_count, 3)
+                repair_data = json.loads(model.call_args.args[1])
+                self.assertEqual(repair_data["proposal"], proposal)
+                self.assertIn("SAME proposal", repair_data["review_repair"])
+                self.assertEqual(repair_data["criterion_measurements"][0]["initial"], 17)
+                self.assertEqual(repair_data["criterion_measurements"][0]["current"], 50)
+                self.assertTrue(repair_data["criterion_measurements"][0]["matches"])
+
+    def test_evidence_repair_does_not_invent_another_app_baseline_or_accept_wrong_direction(self):
+        for after, package in ((17, "org.example.anything"), (10, "org.example.anything"), (50, "org.example.other")):
+            ctx = context(position=after)
+            ctx["package"] = package
+            ctx["_task_state"] = self.state(before=17)
+            rows = Generator.measurements(ctx["_task_state"], ctx)
+            self.assertIsNot(rows[0]["matches"], True)
+
+    def test_repaired_review_still_cannot_finish_with_invented_evidence(self):
+        ctx = context(position=50)
+        ctx["_task_state"] = self.state(before=17)
+        proposal = step("", "explain", "complete")
+        missing = review(True, value=50, checks=[{"id": "one", "satisfied": True, "evidence": ["Control Z"]}])
+        invented = review(True, value=50, checks=[{"id": "one", "satisfied": True, "evidence": ["Invented result"]}])
+        result, model = self.run_model(ctx, [proposal, missing, invented, proposal, invented])
+        self.assertTrue(result["recovery"])
+        self.assertEqual(model.call_count, 5)
+
     def test_invalid_output_retries_are_bounded(self):
         result, model = self.run_model(context(), [contract(), "not JSON", "not JSON"])
         self.assertTrue(result["recovery"])
@@ -193,11 +229,52 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(result["target"],"")
         self.assertEqual(result["action"],"explain")
 
+    def test_checking_completed_goal_never_needs_a_next_instruction(self):
+        ctx = context(position=60)
+        ctx.update(_task_state=self.state(), verify_result=True)
+        result, model = self.run_model(ctx, [review(True, completion_valid=True,
+            completion_message="Your change is complete.")])
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(model.call_count, 1)
+        self.assertTrue(json.loads(model.call_args.args[1])["proposal"]["outcome_only"])
+
+    def test_outcome_check_does_not_skip_wrong_direction_guard(self):
+        ctx = context(position=20)
+        ctx.update(_task_state=self.state(), verify_result=True)
+        result, model = self.run_model(ctx, [review(True, value=20, completion_valid=True,
+            completion_message="All done."), step(), review()])
+        self.assertNotEqual(result["status"], "complete")
+        self.assertEqual(model.call_count, 3)
+
     def test_completion_does_not_repeat_internal_feedback(self):
         ctx=context(position=60)
         ctx["_task_state"]=self.state()
         result,_=self.run_model(ctx,[step("","explain","complete",answer="Your change is saved.",feedback="The measured position increased."),review(True)])
         self.assertEqual(result["answer"],"Your change is saved.")
+
+    def test_unnecessary_next_action_does_not_block_verified_completion(self):
+        ctx = context(position=60)
+        ctx["_task_state"] = self.state()
+        result, model = self.run_model(ctx, [step(), review(True, step_valid=False,
+            reason="No further adjustment is needed.", completion_valid=True, completion_message="All done. Your change is saved.")])
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["action"], "explain")
+        self.assertEqual(result["target"], "")
+        self.assertEqual(model.call_count, 2)
+
+    def test_rejected_action_cannot_hide_unmet_completion_evidence(self):
+        ctx = context(position=40)
+        ctx["_task_state"] = self.state()
+        result, _ = self.run_model(ctx, [step(), review(True, value=40, step_valid=False,
+            completion_message="All done.")] * 2)
+        self.assertNotEqual(result["status"], "complete")
+
+    def test_unapproved_completion_message_cannot_fall_through_to_finish(self):
+        ctx = context(position=60)
+        ctx["_task_state"] = self.state()
+        result, _ = self.run_model(ctx, [step("", "explain", "complete"),
+            review(True, completion_valid=False, completion_message="An unsupported outcome.")] * 2)
+        self.assertNotEqual(result["status"], "complete")
 
     def test_short_completion_cannot_bypass_numeric_evidence(self):
         ctx=context(position=40)

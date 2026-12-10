@@ -29,12 +29,11 @@ TTL = 1800
 MAX_STEPS = 40
 STUCK_LIMIT = 2   # failed tries before the agent reflects instead of repeating itself
 GIVE_UP = 4       # failed tries before asking the person how to continue
-CHINESE = re.compile(r"[㐀-鿿]")
 
 DECIDE_PROMPT = """You are the planner of Amelivo, a patient assistant that teaches an older adult to use their phone.
 You never operate the phone; the person makes every tap. Choose ONE tool for the next turn:
 - guide_step: give the next on-screen step. Put in message a short hint for the step writer (e.g. "the last route failed; try the search field" or the person's new wish). Prefer this.
-- ask_user: ask ONE short, kind question when essential information is missing or the person seems stuck. Put the question in message, in the person's language.
+- ask_user: ask ONE short, kind question when essential information is missing or the person seems stuck. Put the question in message in English, regardless of the user's or phone's language. Preserve exact on-screen captions when quoting them.
 - replan: the current app or website cannot achieve the goal; start again from a different app or website. Put the reason in message.
 Rules for choosing:
 - If failed_tries > 0 and there is no new person message, the person tried and the screen did not change. Choose guide_step and put in message a CONCRETE alternative (e.g. "the button may be the + icon at the bottom; or scroll down"). Do not ask a question in this case.
@@ -75,6 +74,7 @@ class Session:
         self.pending = None
         self.observation = ""
         self.task_state = {}
+        self.finished_args = None
         self.touched = time.monotonic()
 
 
@@ -129,10 +129,14 @@ class Agent:
         if kind == "end":
             self._drop(session)
             return self._reply(None, "none", {}, [])
+        # Completion is terminal. Late screen events and repeated checks must not
+        # turn a verified result into a fresh instruction or recovery message.
+        if session.finished_args is not None:
+            return self._reply(session, "finish", dict(session.finished_args), ["already_finished"])
         session.steps += 1
         if session.steps > MAX_STEPS:
             session.steps = 0
-            return self._ask(session, "我们已经做了很多步了。要继续，还是先停下来？" if CHINESE.search(session.goal) else "We’ve taken many steps. Would you like to keep going, or stop here?", ["step_limit"])
+            return self._ask(session, "We’ve taken many steps. Would you like to keep going, or stop here?", ["step_limit"])
         if kind == "tool_result":
             outcome = event.get("outcome")
             if outcome not in OUTCOMES:
@@ -150,7 +154,7 @@ class Agent:
             session.stuck += 1
             if session.stuck >= GIVE_UP:
                 session.stuck = 0
-                return self._ask(session, "这条路还没走通。要换一种方法，还是先停在这里？" if CHINESE.search(session.goal) else "This isn’t working yet. Shall we try another way, or stop here?", ["give_up_check"])
+                return self._ask(session, "This isn’t working yet. Shall we try another way, or stop here?", ["give_up_check"])
             if session.stuck % STUCK_LIMIT == 0:
                 return self._reflect(session, data, context, "", advanced=False)
             return self._guide(session, context, verify=True, advanced=False)
@@ -170,7 +174,9 @@ class Agent:
             return self._guide(session, context, verify=True)
         if session.stuck >= STUCK_LIMIT:
             return self._reflect(session, data, context, "")
-        return self._guide(session, context, verify=False, advanced=observation != "unchanged")
+        # Choice controls and other nonnumeric changes also need outcome review;
+        # a different screen is a reason to check, never proof of completion.
+        return self._guide(session, context, verify=observation == "unverified_change", advanced=observation != "unchanged")
 
     # ---- tools -----------------------------------------------------------
     def _start(self, data, event):
@@ -214,9 +220,10 @@ class Agent:
         elif advanced and valid and result.get("target"):
             # Only real progress (a new screen or a confirmed step) clears failures.
             session.stuck = 0
-        args = {k: result[k] for k in ("answer", "target", "action", "status", "evidence", "progress", "provider", "model", "source", "recovery") if k in result}
+        args = {k: result[k] for k in ("answer", "target", "action", "status", "evidence", "progress", "provider", "model", "source", "recovery", "failure_reason") if k in result}
         if (valid or result.get("source") == "visible-controls") and result.get("status") == "complete" and not result.get("target") and result.get("evidence"):
             session.pending = None
+            session.finished_args = dict(args)
             return self._reply(session, "finish", args, trace)
         if not result.get("target") and (result.get("action") == "clarify" or result.get("status") == "needs_answer"):
             return self._reply(session, "ask_user", args, trace)
@@ -347,8 +354,7 @@ class Agent:
 
     def _wait_for_control(self, session):
         target = session.pending.target
-        answer = (f"让「{target}」滑杆重新显示，再点「Check screen」。" if CHINESE.search(session.goal)
-                  else f"Keep the ‘{target}’ slider visible, then tap Check screen.")
+        answer = f"Keep the ‘{target}’ slider visible, then tap Check screen."
         return self._reply(session, "show_step", {"answer": answer, "target": "", "action": "adjust_check",
                             "status": "working", "source": "visible-controls"}, ["wait_for_control"])
 

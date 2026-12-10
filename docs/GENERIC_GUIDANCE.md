@@ -26,7 +26,65 @@ The model chooses criteria with generic `increase`, `decrease`, `equals` or `obs
 
 The reviewer must account for every criterion with exact current evidence. The host checks criterion IDs, evidence membership and numeric comparisons. A true numeric comparison does not skip model generation or independent review. Semantic criteria and the meaning of control bindings remain model judgements.
 
+Gateway 62 also supplies `criterion_measurements`: the original observed value,
+current value and program-calculated comparison for each model-defined numeric
+criterion. The previous screen remains separate and never replaces the task's
+first measurement. If a reviewer says the goal is achieved but omits the required
+evidence token, one bounded review repair rechecks the same proposal and observations.
+It does not ask the person to repeat an already successful adjustment, and it still
+must pass the unchanged completion guards. No task-specific caption or success rule
+is introduced.
+
+Gateway 64 distinguishes numeric measurements, selected options, relative selection
+changes and other observed outcomes. Android reads checked/selected states even
+when a radio indicator and its caption are separate views, and includes public
+state descriptions without editable values. The model may ground an unresolved
+numeric assumption in an actual choice UI, preserving the criterion IDs, other
+goal parts and the initial observations. Relative choice completion needs a new
+current `Selected:` token in the same app and option context plus independent
+semantic review of the requested direction; option order is never treated as a
+numeric size. Current evidence and an initial choice cannot be borrowed from a
+different app or page. A UI which exposes no usable selection evidence remains
+uncertain rather than automatically successful.
+
+The bounded evidence repair also covers selected options: if the reviewer approves
+completion but omits its exact current selection token, it reviews the same
+observations once more. Unchanged choices, unrelated option contexts and changes
+in the wrong semantic direction still cannot bypass the completion checks.
+
+Guidance, plans, questions and completion messages are requested in English,
+regardless of the request or screen language. Exact on-screen captions retain
+their original spelling. Internal recovery categories distinguish contract,
+writer, reviewer and completion-evidence failures without logging screen content.
+
 ## Remaining generic rules and data
+
+Gateway 68 repairs an invalid model-defined contract once using its validation
+category. Numeric operators and selection evidence must still agree; the host
+does not silently reinterpret an invalid criterion. Contract instructions exclude
+redundant or unobservable requirements that duplicate the requested outcome.
+See [the real Android UI run](REAL_UI_E2E.md) for the reproduced failure and fix.
+
+Gateway 67 assesses the whole outcome before generating another instruction when
+checking an action's result. Verified completion no longer depends on the writer
+first producing a valid next action. This uses the same model-defined criteria,
+initial observations and evidence guards; wrong-direction or missing evidence
+still cannot complete. A successful result check skips the writer call entirely.
+
+Gateway 66 uses public radio-group option membership for selection context when
+Android exposes it. Changing surrounding increment/decrement or navigation
+buttons no longer creates a new selection baseline. The fallback for screens
+without group membership remains conservative. Android 12's text-size control
+exposes RadioGroup options rather than a SeekBar; this was verified by actual
+touch changes and production readScreen observations, not assumed from its look.
+
+Gateway 65 reviews goal achievement separately from the proposed next action.
+An unnecessary next action can be rejected while a separately approved English
+completion message is returned, provided every criterion still passes the existing
+evidence guards. A rejected completion message cannot fall through to completion.
+After `finish`, the Agent retains a terminal result until end or session expiry;
+late screen/check events return that result without model calls. A new task creates
+a new session. No task-specific success rule is introduced.
 
 Privacy exclusions, payload limits, JSON/action schemas, actual-control membership, field/slider roles, HTTPS validation, launch approval, Stop, stale-response checks, bounded retries and expiry remain program rules. They do not define a task's route or semantic success condition.
 

@@ -18,8 +18,10 @@ import javax.crypto.spec.GCMParameterSpec
 object AiConfig {
     val providers = mapOf("ollama" to "Local Ollama", "openai" to "OpenAI", "agnes" to "Agnes AI")
     private fun prefs(c:Context)=c.getSharedPreferences("ai_connection",0)
-    fun endpoint(c:Context)=prefs(c).getString("endpoint","http://127.0.0.1:8765")!!
-    fun provider(c:Context)=prefs(c).getString("provider","ollama")!!
+    fun direct(c:Context)=prefs(c).getString("mode",if(prefs(c).contains("endpoint")) "gateway" else "direct")=="direct"
+    fun model(c:Context)=prefs(c).getString("model","")!!
+    fun endpoint(c:Context)=prefs(c).getString("endpoint",if(direct(c)) "https://api.openai.com/v1" else "http://127.0.0.1:8765")!!
+    fun provider(c:Context)=prefs(c).getString("provider",if(direct(c)) "openai" else "ollama")!!
     fun zeroRetention(c:Context)=BuildConfig.ZERO_RETENTION_ENDPOINT.isNotBlank() &&
         endpoint(c).trimEnd('/')==BuildConfig.ZERO_RETENTION_ENDPOINT.trimEnd('/')
     fun validEndpoint(raw:String):Boolean = try { val u=URI(raw); u.userInfo==null && u.query==null && u.fragment==null && (u.scheme=="https" && !u.host.isNullOrBlank() || u.scheme=="http" && u.host in listOf("127.0.0.1","localhost")) } catch(_:Exception) { false }
@@ -43,7 +45,15 @@ object AiConfig {
             AmelivoService.instance?.takeIf { it.active }?.stopSession()
             c.getSharedPreferences("preferences",0).edit().remove("sharing_explained").apply()
         }
-        prefs(c).edit().putString("endpoint",address).putString("provider",provider).putString("token",Base64.encodeToString(cipher.iv+encrypted,Base64.NO_WRAP)).apply()
+        prefs(c).edit().putString("mode","gateway").putString("endpoint",address).putString("provider",provider).putString("token",Base64.encodeToString(cipher.iv+encrypted,Base64.NO_WRAP)).apply()
+    }
+    fun saveDirect(c:Context,endpoint:String,key:String,provider:String,model:String) {
+        require(endpoint.startsWith("https://") && validEndpoint(endpoint) && provider in setOf("openai","agnes"))
+        require(model.isNotBlank() && model.length<=150 && model.none { it.code<32 })
+        AmelivoService.instance?.takeIf { it.active }?.stopSession()
+        save(c,endpoint,key,provider)
+        prefs(c).edit().putString("mode","direct").putString("model",model.trim()).apply()
+        c.getSharedPreferences("preferences",0).edit().putBoolean("agent_mode",true).remove("sharing_explained").apply()
     }
     fun token(c:Context):String = try {
         val bytes=Base64.decode(prefs(c).getString("token","")!!,Base64.NO_WRAP)
@@ -79,6 +89,13 @@ class AiClient(private val context:Context) {
         val token=AiConfig.token(context)
         require(token.isNotEmpty() && AiConfig.validEndpoint(AiConfig.endpoint(context)))
         val payload=planPayload(goal,apps,dialogue)
+        if(AiConfig.direct(context)) {
+            val (code,result)=directRequest("/plan",payload)
+            require(code==200 && result!=null)
+            val app=result.optString("app_package"); val url=result.optString("url")
+            require((app.isEmpty() || app in apps) && AiConfig.validLaunchUrl(url) && (app.isEmpty() || url.isEmpty()))
+            return LaunchPlan(app,url,result.optString("desired_result"),result.optString("clarification"),result.optString("summary"))
+        }
         val conn=URL(AiConfig.endpoint(context)+"/plan").openConnection() as HttpURLConnection
         connection=conn
         try {
@@ -95,7 +112,19 @@ class AiClient(private val context:Context) {
     }
     data class Reply(val text:String,val target:String="",val fromModel:Boolean=false,val status:String="working",val evidence:List<String> = emptyList(),val recovery:Boolean=false,val visibleGuidance:Boolean=false,val progress:String="",val retry:Boolean=false,val action:String="")
     @Volatile private var connection:HttpURLConnection?=null
-    fun cancel() { connection?.disconnect(); connection=null }
+    @Volatile private var directTransport:DirectTransport?=null
+    fun cancel() { connection?.disconnect(); connection=null; directTransport?.cancel() }
+    private fun directRequest(route:String,payload:JSONObject):Pair<Int,JSONObject?> {
+        val transport=DirectTransport(AiConfig.endpoint(context),AiConfig.token(context)) { actual ->
+            val sections=SharingUi.modelSections(actual)
+            lastShared=(lastShared.orEmpty()+sections).groupBy { it.title }.values.map { group ->
+                group.first().copy(lines=group.flatMap { it.lines }.distinct(),apps=group.flatMap { it.apps }.distinctBy { it.packageName })
+            }
+        }
+        directTransport=transport
+        return try { DirectAi.request(context,route,payload,transport) }
+        finally { if(directTransport===transport) directTransport=null }
+    }
     internal fun screenPayload(screen:Guide.Screen,question:String,history:List<String>,task:Boolean,verifyResult:Boolean,checkpoint:String,dialogue:List<String>,requests:List<String>,goal:String,beforeAdjustment:Pair<String,Int>?=null):JSONObject {
         val payload=JSONObject().put("provider",AiConfig.provider(context)).put("package",screen.app)
             .put("question",question.take(500)).put("labels",JSONArray(screen.labels.take(100).map { it.take(160) })).put("controls",JSONArray(screen.controls.take(80).map { it.take(160) })).put("demo",screen.isBookingDemo)
@@ -119,6 +148,8 @@ class AiClient(private val context:Context) {
         return payload
     }
     private fun failure(code:Int,error:String="")=Reply(when(error) {
+        "provider_auth" -> "Check your API key in AI connection, then try again."
+        "cancelled" -> ""
         "model_timeout" -> "That took longer than expected. Tap ‘Try again’ to have another go."
         "provider_busy" -> "AI help is busy just now. Please try again in a moment."
         "provider_connection" -> "I couldn’t reach the AI help service. Please try again shortly."
@@ -145,6 +176,10 @@ class AiClient(private val context:Context) {
         if(token.isEmpty()) return Reply(CONNECTION_HELP)
         require(AiConfig.validEndpoint(AiConfig.endpoint(context)))
         val payload=screenPayload(screen,question,history,task,verifyResult,checkpoint,dialogue,requests,goal,beforeAdjustment)
+        if(AiConfig.direct(context)) {
+            val (code,result)=directRequest("/ask",payload)
+            return if(code==200 && result!=null) parseReply(result,screen) else failure(code,result?.optString("error").orEmpty())
+        }
         val conn=URL(AiConfig.endpoint(context)+"/ask").openConnection() as HttpURLConnection
         connection=conn
         try {
@@ -164,6 +199,7 @@ class AiClient(private val context:Context) {
     private fun postAgent(payload:JSONObject):Pair<Int,JSONObject?> {
         val token=AiConfig.token(context)
         require(token.isNotEmpty() && AiConfig.validEndpoint(AiConfig.endpoint(context)))
+        if(AiConfig.direct(context)) return directRequest("/agent",payload.put("provider",AiConfig.provider(context)))
         val conn=URL(AiConfig.endpoint(context)+"/agent").openConnection() as HttpURLConnection
         connection=conn
         try {

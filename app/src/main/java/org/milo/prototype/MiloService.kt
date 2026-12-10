@@ -413,6 +413,7 @@ class AmelivoService : AccessibilityService() {
                 if(depth>30 || visited++>350) return
                 if(node.isPassword) return
                 if(node.isVisibleToUser) {
+                    PublicControlState.choiceGroup(node)?.let { if(labels.size<100) labels.add(it) }
                     if(!node.isEditable && ScreenPolicy.isSearchQueryEditor(node.viewIdResourceName)) {
                         if(node.isClickable && node.isEnabled && labels.size<100) {
                             val caption=ScreenPolicy.SEARCH_QUERY_EDITOR
@@ -452,7 +453,7 @@ class AmelivoService : AccessibilityService() {
                         labels.add(value)
                         if(node.isEditable && !node.isShowingHintText && !node.text.isNullOrBlank()) labels.add("Filled field: $value")
                         if(node.isEditable && node.isFocused) labels.add("Focused field: $value")
-                        if(node.isSelected || node.isChecked) labels.add("Selected: $value")
+                        PublicControlState.labels(node,value).forEach { if(labels.size<100) labels.add(it) }
                         val slider=adjustable && raw==description.ifBlank { node.text?.toString().orEmpty() }
                         if((node.isClickable || node.isEditable || slider) && value==normalized && node.isEnabled) {
                             val r=Rect(); node.getBoundsInScreen(r); control(value,r)
@@ -538,7 +539,7 @@ class AmelivoService : AccessibilityService() {
         Ui.clearSessionControls(); Ui.closeFlows()
         choiceDialog?.dismiss(); choiceDialog=null
         tts?.stop(); tts?.shutdown(); tts=null; voiceReady=false
-        overlay?.let { try { wm.removeView(it) } catch(_:Exception) {} }; overlay=null
+        removeGuideWindow()
         getSystemService(NotificationManager::class.java).cancel(7)
         screen=Guide.Screen("unknown",emptySet(),false); last=""; proactive=false; quietHint=false
         // The launch shortcut remains; it never reads a screen or starts sharing.
@@ -600,16 +601,17 @@ class AmelivoService : AccessibilityService() {
     }
     fun refreshOverlay() {
         if(!active) return
-        overlay?.let { wm.removeView(it) }; overlay=null
         removeIdleEntry()
         removeHighlight()
-        if(voiceVisible) return
+        if(voiceVisible) { removeGuideWindow(); return }
         if(!panel) {
+            removeGuideWindow()
             placedTargetBounds=null
             showIdleEntry()
             return
         }
         val c=this
+        val windowHost=(overlay as? GuideOverlayWindow) ?: GuideOverlayWindow(this,wm)
         val box=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(Ui.dp(c,12),Ui.dp(c,9),Ui.dp(c,12),Ui.dp(c,12))
@@ -645,22 +647,22 @@ class AmelivoService : AccessibilityService() {
         var downX=0f; var downY=0f; var startX=0; var startY=0; var dragged=false
         val drag=android.view.View.OnTouchListener { view,event ->
             when(event.action) {
-                MotionEvent.ACTION_DOWN -> { downX=event.rawX; downY=event.rawY; startX=lp.x; startY=lp.y; dragged=false; view.isPressed=true; true }
+                MotionEvent.ACTION_DOWN -> { windowHost.finishTransition(); downX=event.rawX; downY=event.rawY; startX=lp.x; startY=lp.y; dragged=false; view.isPressed=true; true }
                 MotionEvent.ACTION_MOVE -> {
                     val dx=(event.rawX-downX).toInt()
                     val dy=(event.rawY-downY).toInt()
                     if(kotlin.math.abs(dx)+kotlin.math.abs(dy)>gap) { dragged=true; view.isPressed=false }
                     if(dragged) {
-                        lp.x=(startX+dx).coerceIn(area.left,(area.right-windowContent.width).coerceAtLeast(area.left))
-                        lp.y=(startY+dy).coerceIn(area.top,(area.bottom-windowContent.height).coerceAtLeast(area.top))
+                        lp.x=(startX+dx).coerceIn(area.left,(area.right-windowHost.width).coerceAtLeast(area.left))
+                        lp.y=(startY+dy).coerceIn(area.top,(area.bottom-windowHost.height).coerceAtLeast(area.top))
                         x=lp.x; y=lp.y
-                        wm.updateViewLayout(windowContent,lp)
+                        wm.updateViewLayout(windowHost,lp)
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     view.isPressed=false
-                    if(dragged && target!=null && Rect.intersects(Rect(x,y,x+windowContent.width,y+windowContent.height),target)) refreshOverlay()
+                    if(dragged && target!=null && Rect.intersects(Rect(x,y,x+windowHost.width,y+windowHost.height),target)) refreshOverlay()
                     else if(!dragged && event.action==MotionEvent.ACTION_UP) view.performClick()
                     true
                 }
@@ -672,6 +674,7 @@ class AmelivoService : AccessibilityService() {
         val head=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
         head.addView(companion,LinearLayout.LayoutParams(Ui.dp(this,41),Ui.dp(this,46)))
         var instruction:ScrollView?=null
+        var messageBody:View?=null
         if(panel) {
             val names=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             names.addView(avatar,LinearLayout.LayoutParams(-2,Ui.dp(c,48)))
@@ -687,6 +690,7 @@ class AmelivoService : AccessibilityService() {
             box.addView(head)
             // The guidance itself, in a warm speech bubble.
             val bubble=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(Ui.dp(c,4),0,Ui.dp(c,4),0) }
+            messageBody=bubble
             if(finishingTask) bubble.addView(LinearLayout(this).apply {
                 gravity=Gravity.CENTER_VERTICAL
                 addView(FrameLayout(c).apply {
@@ -823,9 +827,14 @@ class AmelivoService : AccessibilityService() {
         val resting=position ?: OverlayPlacement.find(area,windowContent.measuredWidth,windowContent.measuredHeight,x,y,null)!!
         x=resting.x; y=resting.y; overlayPositioned=true
         lp.x=x; lp.y=y
-        overlay=windowContent
-        wm.addView(windowContent,lp)
+        overlay=windowHost
+        windowHost.show(windowContent,lp,area,"$busy|$overviewPending|$finishingTask|$more|$compact|$last",messageBody)
         if(position!=null && target!=null && !busy && targetLabel.isNotBlank()) showHighlight()
+    }
+    private fun removeGuideWindow() {
+        (overlay as? GuideOverlayWindow)?.cancelTransition()
+        overlay?.let { try { wm.removeView(it) } catch(_:Exception) {} }
+        overlay=null
     }
     private fun voiceOptions() {
         val size=if(compact) "Bigger" else "Smaller"
