@@ -1,6 +1,6 @@
 # Amelivo
 
-**EPFL CS-500 · AI Product Management · Android course project**
+**EPFL CS-500 · AI Product Management**
 
 [![Download APK](https://img.shields.io/badge/Download_APK-Android_9%2B-28558C?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/download/v0.5.0-demo/Amelivo-debug.apk)
 
