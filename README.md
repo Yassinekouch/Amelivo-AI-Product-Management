@@ -8,7 +8,11 @@
 
 Amelivo helps older adults complete everyday tasks on Android. Say or type **“Make the text bigger”** and Amelivo guides you through Settings, one step at a time. You make every tap and swipe.
 
-[Watch the demo](presentation-assets/Amelivo-Demo-1080p.mp4) · [Phone setup](docs/MOBILE_TESTING.md) · [Developer guide](docs/DEVELOPMENT.md)
+## Watch the demo
+
+https://github.com/user-attachments/assets/dba37556-a10d-4b36-9b03-e0c74b876e7d
+
+[Watch the full video (1080p, 1 min 39 sec)](https://github.com/user-attachments/assets/dba37556-a10d-4b36-9b03-e0c74b876e7d) · [Phone setup](docs/MOBILE_TESTING.md) · [Developer guide](docs/DEVELOPMENT.md)
 
 ## How it works
 
