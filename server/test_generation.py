@@ -52,6 +52,19 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(ctx["_task_state"]["baseline"][0]["value"], 40)
         self.assertIn("proposal", json.loads(model.call_args.args[1]))
 
+    def test_replan_uses_installed_apps_without_inventing_visible_controls(self):
+        ctx = context()
+        ctx.update(_can_replan=True, _available_apps=[{"package": "org.example.destination", "name": "Destination"}])
+        route = step("", "replan", answer="Let’s open Destination to continue.")
+        result, model = self.run_model(ctx, [contract(), route, review()])
+        self.assertEqual((result["action"], result["target"]), ("replan", ""))
+        self.assertNotEqual(result["status"], "complete")
+        for call in model.call_args_list[1:]:
+            data = json.loads(call.args[1])
+            self.assertEqual(data["available_apps"], ctx["_available_apps"])
+            self.assertNotIn("Destination", data["current_observation"]["controls"])
+            self.assertNotIn("Destination", call.args[0])
+
     def test_relative_measurement_rules_are_selected_by_model_not_task_names(self):
         for label in ("Font size", "Media volume", "Unseen dial 483", "自定义数值"):
             for comparison, before, after in (("increase", 20, 60), ("decrease", 60, 20), ("equals", 20, 50)):
@@ -246,6 +259,26 @@ class GenerationTests(unittest.TestCase):
         self.assertNotEqual(result["status"], "complete")
         self.assertEqual(model.call_count, 3)
 
+    def test_failed_completion_wording_is_rechecked_without_another_user_action(self):
+        ctx = context(position=60)
+        ctx.update(_task_state=self.state(), verify_result=True)
+        result, model = self.run_model(ctx, [
+            review(True, completion_valid=False, completion_message=""),
+            review(True, completion_valid=True, completion_message="Your change is saved.")])
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(model.call_count, 2)
+        self.assertTrue(all(json.loads(call.args[1])["proposal"]["outcome_only"] for call in model.call_args_list))
+
+    def test_unknown_completion_can_recover_using_the_same_observation(self):
+        ctx = context(position=60)
+        ctx["_task_state"] = self.state()
+        result, model = self.run_model(ctx, [
+            step("", "explain", "complete"), review(verdict="unknown"),
+            review(True, completion_valid=True, completion_message="Your change is saved.")])
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(model.call_count, 3)
+        self.assertEqual(result["evidence"], ["Slider position: Control Z (60%)"])
+
     def test_completion_does_not_repeat_internal_feedback(self):
         ctx=context(position=60)
         ctx["_task_state"]=self.state()
@@ -272,9 +305,12 @@ class GenerationTests(unittest.TestCase):
     def test_unapproved_completion_message_cannot_fall_through_to_finish(self):
         ctx = context(position=60)
         ctx["_task_state"] = self.state()
-        result, _ = self.run_model(ctx, [step("", "explain", "complete"),
-            review(True, completion_valid=False, completion_message="An unsupported outcome.")] * 2)
+        invalid = review(True, completion_valid=False, completion_message="An unsupported outcome.")
+        result, _ = self.run_model(ctx, [step("", "explain", "complete"), invalid, invalid,
+                                        step("", "explain", "complete"), invalid])
         self.assertNotEqual(result["status"], "complete")
+        self.assertEqual(result["action"], "clarify")
+        self.assertNotIn("Try again", result["answer"])
 
     def test_short_completion_cannot_bypass_numeric_evidence(self):
         ctx=context(position=40)

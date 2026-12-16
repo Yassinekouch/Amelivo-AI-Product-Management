@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.ScrollView
+import android.widget.Space
 import android.widget.Toast
 
 class MainActivity : Activity() {
@@ -25,8 +26,10 @@ class MainActivity : Activity() {
     private var voiceStatusView:TextView?=null
     private var draftInput:android.widget.EditText?=null
     private fun updateVoiceUi() {
+        window.decorView.findViewWithTag<TextView>("conversation-title")?.text=if(reviewing) "Did I get that right?" else if(voice.listening) "I’m listening…" else "I’m here for you."
+        window.decorView.findViewWithTag<TextView>("conversation-subtitle")?.text=if(reviewing) "Check your words below." else if(voice.listening) "Take your time." else "What would you like to do?"
         voiceLabel?.text=if(voice.listening) "Finish speaking" else if(composing) "Tap to speak" else "Talk to me"
-        voiceHint?.text=if(voice.listening) "Tap when you’re done" else if(composing) "Say what you need" else "Tap to speak"
+        voiceHint?.text=if(voice.listening) "Tap when you’re done" else if(composing) "Just tell me what you need." else "Tap to speak"
         voiceStatusView?.apply { text=voiceStatus; visibility=if(voiceStatus.isBlank()) android.view.View.GONE else android.view.View.VISIBLE }
     }
     private fun openInline( speak:Boolean ) {
@@ -81,13 +84,24 @@ class MainActivity : Activity() {
         page.setOnApplyWindowInsetsListener { view,insets -> view.setPadding(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom); insets }
         Ui.initialize(this)
         val header=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context,24),Ui.dp(context,8),Ui.dp(context,24),0) }
+        if(!composing) {
         header.addView(Ui.artwork(this,R.drawable.figma_98321,28),LinearLayout.LayoutParams(Ui.dp(this,28),Ui.dp(this,28)).apply { marginEnd=Ui.dp(this@MainActivity,8) })
         header.addView(Ui.text(this,"Amelivo",24f,true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END },LinearLayout.LayoutParams(0,-2,1f))
         header.addView(Ui.textButton(this,"Settings") { preferences() }.apply { textSize=19f*Ui.scale(context) },LinearLayout.LayoutParams(-2,-2))
+        } else header.addView(Ui.textButton(this,"‹ Back") {
+            voice.cancel(); composing=false; reviewing=false; voiceStatus=""; render()
+        }.apply { gravity=Gravity.CENTER_VERTICAL or Gravity.START; textSize=19f*Ui.scale(context) },LinearLayout.LayoutParams(-1,Ui.dp(this,48)))
         page.addView(header)
         val scroll=ScrollView(this).apply { isFillViewport=true; isVerticalScrollBarEnabled=false }
-        val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; clipToPadding=false; clipChildren=false; setPadding(Ui.dp(context,24),Ui.dp(context,16),Ui.dp(context,24),Ui.dp(context,24)) }
-        val next=if(composing) Ui.button(this,"Continue",true) {
+        val body=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; clipToPadding=false; clipChildren=false
+            setPadding(Ui.dp(context,24),Ui.dp(context,if(composing) 16 else 8),
+                Ui.dp(context,24),Ui.dp(context,if(composing) 24 else 12))
+        }
+        // Use spare height for spacing, keeping text and touch targets at full size.
+        fun homeGap() { body.addView(Space(this),LinearLayout.LayoutParams(-1,Ui.dp(this,6),1f)) }
+        if(!composing) body.gravity=Gravity.TOP
+        val next=if(composing) Ui.button(this,if(reviewing) "Yes, that’s right" else "Continue",true) {
             if(draft.isNotBlank()) {
                 voice.cancel()
                 if(reviewing) startHelp(draft.trim()) else showDraftReview()
@@ -101,20 +115,22 @@ class MainActivity : Activity() {
                 setPadding(Ui.dp(context,20),Ui.dp(context,10),Ui.dp(context,16),Ui.dp(context,12))
                 addView(Ui.mutedText(context,greeting(),17f).apply { typeface=Ui.heavy; setPadding(0,0,0,Ui.dp(context,5)) })
                 addView(Ui.text(context,"How can I\nhelp today?",29f,true).apply { setPadding(0,0,0,0); setLineSpacing(0f,1f) })
-            }).apply { minimumHeight=Ui.dp(context,137) },LinearLayout.LayoutParams(0,-2,1f))
+            },outline=R.drawable.figma_dec12_welcome).apply { minimumHeight=Ui.dp(context,137) },LinearLayout.LayoutParams(0,-2,1f))
             body.addView(hero)
+            homeGap()
         } else {
-            body.addView(Ui.text(this,if(reviewing) "Is this what you need?" else "What do you need?",30f,true))
-            body.addView(Ui.mutedText(this,if(reviewing) "Check or change your request." else "Tell me in your own words.",19f))
+            body.addView(Ui.conversationHero(this,if(reviewing) "Did I get that right?" else "I’m here for you.",if(reviewing) "Check your words below." else "What would you like to do?"))
         }
         if(!reviewing || !composing) {
             val talk=Ui.voiceEntry(this,if(voice.listening) "Finish speaking" else if(composing) "Tap to speak" else "Talk to me",
-                if(voice.listening) "Tap when you’re done" else if(composing) "Say what you need" else "Tap to speak",small=!composing) {
+                if(voice.listening) "Tap when you’re done" else if(composing) "Just tell me what you need." else "Tap to speak",small=!composing) {
                 if(voice.listening) voice.toggle() else openInline(true)
             }
             voiceLabel=((talk.getChildAt(1) as LinearLayout).getChildAt(0) as TextView)
             voiceHint=((talk.getChildAt(1) as LinearLayout).getChildAt(1) as TextView)
-            body.addView(talk)
+            // Voice entry keeps its natural height; section gaps share spare space.
+            if(composing) body.addView(talk)
+            else body.addView(talk,LinearLayout.LayoutParams(-1,-2))
         }
         if(!composing) {
             body.addView(LinearLayout(this).apply {
@@ -127,54 +143,64 @@ class MainActivity : Activity() {
                 isClickable=true; isFocusable=true; setOnClickListener { openInline(false) }
                 layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,9) }
             })
-            body.addView(Ui.mutedText(this,"A few things to try",20f).apply { typeface=Ui.heavy; setPadding(0,Ui.dp(context,20),0,Ui.dp(context,10)) })
+            homeGap()
+            body.addView(Ui.mutedText(this,"A few things to try",20f).apply { typeface=Ui.heavy; setPadding(0,Ui.dp(context,8),0,Ui.dp(context,10)) })
             body.addView(LinearLayout(this).apply {
-                gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,91)
-                background=Ui.pressable(context,android.graphics.Color.rgb(246,235,210),19)
-                setPadding(Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12))
-                addView(Ui.text(context,"Aa",32f,true).apply { gravity=Gravity.CENTER; setTextColor(Ui.green); background=Ui.bg(Ui.surface,Ui.dp(context,15).toFloat()) },LinearLayout.LayoutParams(Ui.dp(context,64),Ui.dp(context,64)).apply { marginEnd=Ui.dp(context,14) })
-                addView(LinearLayout(context).apply { orientation=LinearLayout.VERTICAL; addView(Ui.text(context,"Make text bigger",22f,true).apply { setPadding(0,0,0,0) }); addView(Ui.mutedText(context,"Read more easily",17f)) },LinearLayout.LayoutParams(0,-2,1f))
-                addView(Ui.artwork(context,R.drawable.figma_5f4b6,22))
-                isClickable=true; isFocusable=true; setOnClickListener { draft="Make the text bigger"; showDraftReview() }
-            })
-            body.addView(LinearLayout(this).apply {
-                gravity=Gravity.CENTER_VERTICAL
-                fun item(label:String,icon:Int,goal:String) {
+                orientation=LinearLayout.VERTICAL
+                layoutParams=LinearLayout.LayoutParams(-1,-2)
+                fun example(label:String,subtitle:String?,goal:String,icon:Int?=null,featured:Boolean=false):LinearLayout = LinearLayout(context).apply {
+                    orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
+                    minimumHeight=Ui.dp(context,if(featured) 104 else 76)
+                    background=Ui.pressable(context,if(featured) android.graphics.Color.rgb(246,235,210) else Ui.surface,18)
+                    setPadding(Ui.dp(context,if(featured) 14 else 10),Ui.dp(context,12),Ui.dp(context,10),Ui.dp(context,12))
+                    val size=if(featured) 64 else 38
+                    addView(FrameLayout(context).apply {
+                        background=Ui.bg(if(featured) Ui.surface else Ui.pale,Ui.dp(context,14).toFloat())
+                        if(icon==null) addView(Ui.text(context,"Aa",32f,true).apply { gravity=Gravity.CENTER; setTextColor(Ui.primary); setPadding(0,0,0,0) },FrameLayout.LayoutParams(-1,-1))
+                        else addView(android.widget.ImageView(context).apply { setImageResource(icon); imageTintList=android.content.res.ColorStateList.valueOf(Ui.primary); importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO },FrameLayout.LayoutParams(Ui.dp(context,24),Ui.dp(context,24),Gravity.CENTER))
+                    },LinearLayout.LayoutParams(Ui.dp(context,size),Ui.dp(context,size)).apply { marginEnd=Ui.dp(context,if(featured) 14 else 8) })
                     addView(LinearLayout(context).apply {
-                        gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,62); isClickable=true; isFocusable=true
-                        addView(FrameLayout(context).apply {
-                            background=Ui.bg(android.graphics.Color.rgb(232,239,244),Ui.dp(context,10).toFloat())
-                            addView(Ui.artwork(context,icon,22),FrameLayout.LayoutParams(Ui.dp(context,22),Ui.dp(context,22),Gravity.CENTER))
-                        },LinearLayout.LayoutParams(Ui.dp(context,34),Ui.dp(context,34)).apply { marginEnd=Ui.dp(context,6) })
-                        addView(Ui.text(context,label,17f,true),LinearLayout.LayoutParams(0,-2,1f))
-                        setOnClickListener { draft=goal; showDraftReview() }
+                        orientation=LinearLayout.VERTICAL
+                        addView(Ui.text(context,label,if(featured) 23f else 18f,true).apply { setPadding(0,0,0,0); setLineSpacing(0f,1f) })
+                        if(subtitle!=null) addView(Ui.mutedText(context,subtitle,17f).apply { setPadding(0,Ui.dp(context,5),0,0) })
                     },LinearLayout.LayoutParams(0,-2,1f))
+                    if(featured) addView(Ui.artwork(context,R.drawable.figma_28429,23))
+                    isClickable=true; isFocusable=true; contentDescription=label.replace('\n',' ')
+                    setOnClickListener { draft=goal; showDraftReview() }
                 }
-                item("Train ticket",R.drawable.figma_b1602,"Help me book a train ticket")
-                item("Book a flight",R.drawable.figma_0c69f,"Help me book a flight")
+                addView(example("Make text bigger","Read more easily","Make the text bigger",featured=true),LinearLayout.LayoutParams(-1,-2))
+                addView(LinearLayout(context).apply {
+                    orientation=LinearLayout.HORIZONTAL; isBaselineAligned=false
+                    addView(example("Louder\nringtone",null,"Make my incoming call ringtone louder",android.R.drawable.ic_lock_silent_mode_off),LinearLayout.LayoutParams(0,-1,1f))
+                    addView(example("Screen on\nlonger",null,"Keep my screen on for two minutes before it turns off",android.R.drawable.ic_menu_recent_history),LinearLayout.LayoutParams(0,-1,1f).apply { marginStart=Ui.dp(context,10) })
+                },LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,10) })
             })
-            body.addView(Ui.divider(this))
+            homeGap()
+            body.addView(Ui.divider(this),LinearLayout.LayoutParams(-1,Ui.dp(this,1).coerceAtLeast(1)).apply {
+                topMargin=Ui.dp(this@MainActivity,6)
+                bottomMargin=Ui.dp(this@MainActivity,10)
+            })
             body.addView(LinearLayout(this).apply {
                 gravity=Gravity.CENTER_VERTICAL
                 addView(Ui.artwork(context,R.drawable.figma_17eea,23),LinearLayout.LayoutParams(Ui.dp(context,23),Ui.dp(context,23)).apply { marginEnd=Ui.dp(context,10) })
-                addView(Ui.mutedText(context,"You make every tap.",17f))
+                addView(Ui.mutedText(context,"You make every tap.",17f).apply { setPadding(0,0,0,0) })
             })
         } else if(reviewing) {
             body.addView(LinearLayout(this).apply {
                 orientation=LinearLayout.VERTICAL; minimumHeight=Ui.dp(context,130)
-                background=Ui.pressable(context,Ui.surface,18)
+                background=Ui.pressable(context,android.graphics.Color.rgb(241,246,247),18,stroke=android.graphics.Color.rgb(187,204,214))
                 setPadding(Ui.dp(context,17),Ui.dp(context,14),Ui.dp(context,17),Ui.dp(context,14))
-                addView(Ui.text(context,draft,22f),LinearLayout.LayoutParams(-1,-2))
-                addView(Ui.mutedText(context,"Your request",16f).apply { setPadding(0,Ui.dp(context,24),0,0) })
+                addView(Ui.mutedText(context,"I heard you say",16f))
+                addView(Ui.text(context,draft,23f),LinearLayout.LayoutParams(-1,-2))
                 isClickable=true; isFocusable=true; setOnClickListener { openInline(false) }
                 layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,20); bottomMargin=Ui.dp(context,17) }
             })
             body.addView(LinearLayout(this).apply {
-                gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,69); background=Ui.pressable(context,Ui.yellow,18)
+                gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,69); background=Ui.pressable(context,android.graphics.Color.TRANSPARENT,18)
                 setPadding(Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12))
                 addView(FrameLayout(context).apply {
                     background=Ui.circle(android.graphics.Color.rgb(255,235,181))
-                    addView(Ui.artwork(context,R.drawable.figma_3c00a,22),FrameLayout.LayoutParams(Ui.dp(context,22),Ui.dp(context,22),Gravity.CENTER))
+                    addView(Ui.artwork(context,R.drawable.figma_dec12_mic,22),FrameLayout.LayoutParams(Ui.dp(context,22),Ui.dp(context,22),Gravity.CENTER))
                 },LinearLayout.LayoutParams(Ui.dp(context,45),Ui.dp(context,45)).apply { marginEnd=Ui.dp(context,15) })
                 addView(Ui.text(context,"Speak again",21f,true))
                 isClickable=true; isFocusable=true; setOnClickListener { openInline(true) }
@@ -186,13 +212,24 @@ class MainActivity : Activity() {
                 isClickable=true; isFocusable=true; setOnClickListener { openInline(false) }
             })
         } else {
-            val input=Ui.input(this,"Or type your request…",2).apply {
+            val input=Ui.input(this,"Type your request here…",2).apply {
                 isSaveEnabled=false; importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                 filters=arrayOf(android.text.InputFilter.LengthFilter(500))
-                textSize=20f*Ui.scale(context); minimumHeight=Ui.dp(context,103); setText(draft)
-                background=Ui.outlined(context,Ui.surface,18,android.graphics.Color.rgb(204,194,176))
+                textSize=19f*Ui.scale(context); minimumHeight=Ui.dp(context,48); minLines=1; setPadding(0,Ui.dp(context,6),0,Ui.dp(context,8)); setText(draft)
+                background=android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
             }
-            draftInput=input; body.addView(input)
+            draftInput=input
+            body.addView(LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL; background=Ui.outlined(context,android.graphics.Color.rgb(241,246,247),19,android.graphics.Color.rgb(187,204,214))
+                setPadding(Ui.dp(context,16),Ui.dp(context,8),Ui.dp(context,12),Ui.dp(context,8))
+                addView(LinearLayout(context).apply {
+                    gravity=Gravity.CENTER_VERTICAL
+                    addView(Ui.mutedText(context,"Prefer to type?",16f),LinearLayout.LayoutParams(0,-2,1f))
+                    addView(Ui.artwork(context,R.drawable.figma_dec12_keyboard,24))
+                })
+                addView(input)
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,16); marginStart=Ui.dp(context,16) }
+            })
             voiceStatusView=Ui.mutedText(this,voiceStatus,17f).apply { visibility=if(voiceStatus.isBlank()) android.view.View.GONE else android.view.View.VISIBLE; accessibilityLiveRegion=android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE }
             body.addView(voiceStatusView)
             input.addTextChangedListener(object:android.text.TextWatcher {
@@ -200,20 +237,29 @@ class MainActivity : Activity() {
                 override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { draft=s?.toString().orEmpty(); Ui.setEnabled(next!!,draft.isNotBlank()) }
                 override fun afterTextChanged(s:android.text.Editable?) {}
             })
-            body.addView(Ui.mutedText(this,"Ideas",17f).apply { typeface=Ui.heavy; setPadding(0,Ui.dp(context,10),0,0) })
-            listOf("Make the text bigger","Send a photo to my family","Find a bus timetable").forEach { idea ->
-                body.addView(Ui.idea(this,idea) { draft=idea; showDraftReview() })
+            body.addView(Ui.mutedText(this,"Not sure what to say?",18f).apply { typeface=Ui.heavy; setPadding(0,Ui.dp(context,10),0,0) })
+            listOf("Make the text bigger","Send a photo to my family","Find a bus timetable").forEachIndexed { index,idea ->
+                body.addView(Ui.idea(this,idea) { draft=idea; showDraftReview() }.apply {
+                    background=Ui.pressable(context,listOf(android.graphics.Color.rgb(246,230,188),android.graphics.Color.rgb(227,237,242),android.graphics.Color.rgb(242,235,217))[index],24)
+                    (layoutParams as LinearLayout.LayoutParams).apply { marginStart=Ui.dp(context,if(index==1) 25 else 0); marginEnd=Ui.dp(context,if(index==2) 30 else 12) }
+                })
             }
         }
         scroll.addView(body); page.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        if(composing) page.addView(LinearLayout(this).apply {
+        if(composing) {
+            val inputActions=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL; setPadding(Ui.dp(context,24),0,Ui.dp(context,24),Ui.dp(context,10))
             addView(next)
             addView(LinearLayout(context).apply {
                 addView(Ui.textButton(context,"Cancel") { voice.cancel(); composing=false; reviewing=false; voiceStatus=""; render() },LinearLayout.LayoutParams(0,-2,1f))
                 addView(Ui.textButton(context,"Stop") { voice.cancel(); composing=false; reviewing=false; AmelivoService.instance?.stopWithFeedback(); render() }.apply { setTextColor(Ui.stopInk) },LinearLayout.LayoutParams(0,-2,1f))
             })
-        })
+            }
+            if(reviewing) {
+                inputActions.setPadding(0,Ui.dp(this,24),0,Ui.dp(this,10))
+                body.addView(inputActions)
+            } else page.addView(inputActions)
+        }
         setContentView(page)
     }
     private fun showDraftReview() {
@@ -258,7 +304,7 @@ class MainActivity : Activity() {
     }
     private fun explainPermission() {
         val sheet=Ui.sheet(this,"Turn on screen help","Android asks you to switch this on once.")
-        listOf("Choose Amelivo.","Enable Use Amelivo or its shortcut.","Return here.").forEachIndexed { i,step -> sheet.content(stepLine(i+1,step)) }
+        listOf("Choose Amelivo.","Enable Use Amelivo.","Return here.").forEachIndexed { i,step -> sheet.content(stepLine(i+1,step)) }
         sheet.content(Ui.mutedText(this,"Android grants screen access. Amelivo reads only while help is on. You make every tap.",16f).apply { setPadding(0,Ui.dp(context,12),0,0) })
         sheet.action("Open Android settings",Ui.Style.PRIMARY) { waiting=true; startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) }
             .footer("Not now" to { pending=null; pendingExampleGoal=null })

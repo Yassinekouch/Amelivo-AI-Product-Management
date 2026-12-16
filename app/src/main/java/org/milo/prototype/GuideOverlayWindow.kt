@@ -27,7 +27,7 @@ internal class GuideOverlayWindow(context:Context,private val manager:WindowMana
 
     fun finishTransition() { boundsAnimation?.end(); cancelTransition() }
 
-    fun show(content:View,params:WindowManager.LayoutParams,area:Rect,key:String,newMessage:View?) {
+    fun show(content:View,params:WindowManager.LayoutParams,area:Rect,key:String,newMessage:View?,animateTransition:Boolean=true) {
         val existing=added
         val previous=(layoutParams as? WindowManager.LayoutParams)
         val oldX=previous?.x ?: params.x; val oldY=previous?.y ?: params.y
@@ -40,7 +40,7 @@ internal class GuideOverlayWindow(context:Context,private val manager:WindowMana
         removeAllViews()
         addView(content,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
         contentKey=key; message=newMessage
-        val motion=Ui.motionAllowed(context)
+        val motion=animateTransition && Ui.motionAllowed(context)
         params.width=newWidth; params.height=newHeight
         if(!existing) {
             manager.addView(this,params)

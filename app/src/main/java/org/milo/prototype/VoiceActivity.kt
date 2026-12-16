@@ -25,6 +25,8 @@ class VoiceActivity:Activity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState); current=this; test=intent.getBooleanExtra("test",false)
         voice=VoiceInput(this,{ message ->
+            window.decorView.findViewWithTag<TextView>("conversation-title")?.text=if(voice.listening) "I’m listening…" else "I’m here for you."
+            window.decorView.findViewWithTag<TextView>("conversation-subtitle")?.text=if(voice.listening) "Take your time." else "What would you like to do?"
             status.text=message; status.visibility=android.view.View.VISIBLE
             listenButton.text=if(voice.listening) "Finish speaking" else "Tap to speak"
             micBadge.background=Ui.circle(if(voice.listening) Ui.peach else Ui.yellow)
@@ -40,17 +42,11 @@ class VoiceActivity:Activity() {
         header.addView(CompanionView(this),LinearLayout.LayoutParams(Ui.dp(this,42),Ui.dp(this,47)))
         page.addView(header)
         val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=android.view.Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context,24),Ui.dp(context,24),Ui.dp(context,24),Ui.dp(context,24)) }
-        body.addView(CompanionView(this),LinearLayout.LayoutParams(Ui.dp(this,96),Ui.dp(this,106)).apply { bottomMargin=Ui.dp(this@VoiceActivity,24) })
-        body.addView(Ui.text(this,"Tell me what you need.",29f,true).apply { gravity=android.view.Gravity.CENTER })
-        body.addView(Ui.mutedText(this,"I’ll guide you one step at a time.",18f).apply { gravity=android.view.Gravity.CENTER })
-        micBadge=android.widget.FrameLayout(this).apply {
-            background=Ui.circle(Ui.yellow); isClickable=true; isFocusable=true; contentDescription="Tap to speak"
-            addView(Ui.artwork(context,R.drawable.figma_17100,74),android.widget.FrameLayout.LayoutParams(Ui.dp(context,74),Ui.dp(context,74),android.view.Gravity.CENTER))
-            setOnClickListener { voice.toggle() }
-        }
-        body.addView(micBadge,LinearLayout.LayoutParams(Ui.dp(this,168),Ui.dp(this,168)).apply { topMargin=Ui.dp(this@VoiceActivity,28) })
-        listenButton=Ui.textButton(this,"Tap to speak") { voice.toggle() }.apply { textSize=20f*Ui.scale(context); setTextColor(Ui.ink) }
-        body.addView(listenButton)
+        body.addView(Ui.conversationHero(this,"I’m here for you.","What would you like to do?"))
+        val entry=Ui.voiceEntry(this,"Tap to speak","Just tell me what you need.") { voice.toggle() }
+        micBadge=entry.getChildAt(0)
+        listenButton=(entry.getChildAt(1) as LinearLayout).getChildAt(0) as TextView
+        body.addView(entry)
         status=Ui.mutedText(this,"Microphone off",17f).apply { visibility=android.view.View.GONE; gravity=android.view.Gravity.CENTER; accessibilityLiveRegion=android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE }
         body.addView(status)
         words=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=android.view.View.GONE }
@@ -75,18 +71,18 @@ class VoiceActivity:Activity() {
         })
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL; setPadding(Ui.dp(context,24),Ui.dp(context,10),Ui.dp(context,24),Ui.dp(context,20))
-            addView(Ui.text(context,"Is this what you need?",30f,true))
-            addView(Ui.mutedText(context,"Check or change your request.",19f))
+            addView(Ui.conversationHero(context,"Did I get that right?","Check your words below."))
         }
-        transcript=Ui.input(this,"Your request",2).apply { setText(text); textSize=22f*Ui.scale(context); isSaveEnabled=false; background=Ui.bg(Ui.surface,Ui.dp(context,18).toFloat()); minimumHeight=Ui.dp(context,130); isFocusable=false }
+        transcript=Ui.input(this,"Your request",2).apply { setText(text); textSize=22f*Ui.scale(context); isSaveEnabled=false; background=Ui.outlined(context,android.graphics.Color.rgb(241,246,247),19,android.graphics.Color.rgb(187,204,214)); minimumHeight=Ui.dp(context,130); isFocusable=false }
+        body.addView(Ui.mutedText(this,"I heard you say",16f))
         body.addView(transcript)
         body.addView(LinearLayout(this).apply {
             gravity=android.view.Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,69)
-            background=Ui.pressable(context,Ui.yellow,18)
+            background=Ui.pressable(context,android.graphics.Color.TRANSPARENT,18)
             setPadding(Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12))
             addView(FrameLayout(context).apply {
                 background=Ui.circle(android.graphics.Color.rgb(255,235,181))
-                addView(Ui.artwork(context,R.drawable.figma_3c00a,22),FrameLayout.LayoutParams(Ui.dp(context,22),Ui.dp(context,22),android.view.Gravity.CENTER))
+                addView(Ui.artwork(context,R.drawable.figma_dec12_mic,22),FrameLayout.LayoutParams(Ui.dp(context,22),Ui.dp(context,22),android.view.Gravity.CENTER))
             },LinearLayout.LayoutParams(Ui.dp(context,45),Ui.dp(context,45)).apply { marginEnd=Ui.dp(context,15) })
             addView(Ui.text(context,"Speak again",21f,true))
             isClickable=true; isFocusable=true; setOnClickListener { renderListening(); voice.toggle() }

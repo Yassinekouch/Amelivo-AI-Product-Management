@@ -71,36 +71,48 @@ object Ui {
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         layoutParams=LinearLayout.LayoutParams(dp(c,width),dp(c,height))
     }
-    fun note(c:Context,content:View,tail:Boolean=false):FrameLayout=NoteLayout(c,content,tail)
+    fun note(c:Context,content:View,tail:Boolean=false,outline:Int=R.drawable.figma_dec12_request):FrameLayout=NoteLayout(c,content,tail,outline)
     fun companionScene(c:Context,asset:Int,width:Int,height:Int,mascotWidth:Int,mascotHeight:Int,rotation:Float=0f)=FrameLayout(c).apply {
         clipChildren=false
         addView(artwork(c,asset,width,height).apply { this.rotation=rotation },FrameLayout.LayoutParams(dp(c,width),dp(c,height),Gravity.CENTER))
         addView(CompanionView(c),FrameLayout.LayoutParams(dp(c,mascotWidth),dp(c,mascotHeight),Gravity.CENTER))
     }
     fun voiceEntry(c:Context,label:String="Tap to speak",subtitle:String="Say what you need",small:Boolean=false,action:()->Unit)=LinearLayout(c).apply {
-        gravity=Gravity.CENTER_VERTICAL; minimumHeight=dp(c,if(small) 109 else 142); background=pressable(c,yellow,24)
-        setPadding(dp(c,18),dp(c,20),dp(c,18),dp(c,20)); isClickable=true; isFocusable=true
+        gravity=Gravity.CENTER_VERTICAL; minimumHeight=dp(c,if(small) 109 else 124); background=pressable(c,if(small) yellow else Color.rgb(250,237,200),if(small) 24 else 62)
+        setPadding(dp(c,if(small) 18 else 10),dp(c,12),dp(c,18),dp(c,12)); isClickable=true; isFocusable=true
         addView(FrameLayout(c).apply {
-            background=circle(Color.rgb(255,235,181))
-            val size=if(small) 36 else 38
-            addView(artwork(c,if(small) R.drawable.figma_59af8 else R.drawable.figma_66eac,size),FrameLayout.LayoutParams(dp(c,size),dp(c,size),Gravity.CENTER))
-        },LinearLayout.LayoutParams(dp(c,if(small) 68 else 78),dp(c,if(small) 68 else 78)).apply { marginEnd=dp(c,if(small) 16 else 21) })
+            background=if(small) circle(Color.rgb(255,235,181)) else c.getDrawable(R.drawable.figma_dec12_halo)
+            if(!small) addView(View(c).apply { background=circle(yellow) },FrameLayout.LayoutParams(dp(c,82),dp(c,82),Gravity.CENTER))
+            val size=if(small) 36 else 40
+            addView(artwork(c,if(small) R.drawable.figma_59af8 else R.drawable.figma_dec12_mic,size),FrameLayout.LayoutParams(dp(c,size),dp(c,size),Gravity.CENTER))
+        },LinearLayout.LayoutParams(dp(c,if(small) 68 else 102),dp(c,if(small) 68 else 102)).apply { marginEnd=dp(c,if(small) 16 else 15) })
         addView(LinearLayout(c).apply {
             orientation=LinearLayout.VERTICAL
-            addView(text(c,label,25f,true).apply { setPadding(0,0,0,0) })
-            addView(text(c,subtitle,18f).apply { setPadding(0,dp(c,8),0,0) })
+            addView(text(c,label,if(small) 25f else 23f,true).apply { setPadding(0,0,0,0) })
+            addView(text(c,subtitle,if(small) 18f else 16f).apply { setPadding(0,dp(c,6),0,0) })
         },LinearLayout.LayoutParams(0,-2,1f))
         if(small) addView(artwork(c,R.drawable.figma_2b2d9,24))
         setOnClickListener { action() }
         layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(c,18); bottomMargin=dp(c,4) }
     }
     fun idea(c:Context,label:String,action:()->Unit)=LinearLayout(c).apply {
-        gravity=Gravity.CENTER_VERTICAL; minimumHeight=dp(c,46)
-        background=pressable(c,Color.TRANSPARENT,10); isClickable=true; isFocusable=true
-        setPadding(dp(c,10),0,dp(c,10),0)
+        gravity=Gravity.CENTER_VERTICAL; minimumHeight=dp(c,48)
+        background=pressable(c,Color.rgb(246,230,188),24); isClickable=true; isFocusable=true
+        setPadding(dp(c,18),0,dp(c,14),0)
         addView(text(c,label,18f,true),LinearLayout.LayoutParams(0,-2,1f))
         addView(text(c,"›",23f,true).apply { setTextColor(green) })
         setOnClickListener { action() }
+        layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(c,6) }
+    }
+
+    fun conversationHero(c:Context,title:String,subtitle:String)=LinearLayout(c).apply {
+        gravity=Gravity.CENTER_VERTICAL; clipChildren=false; setPadding(0,dp(c,8),0,dp(c,8))
+        addView(note(c,LinearLayout(c).apply {
+            orientation=LinearLayout.VERTICAL; setPadding(dp(c,14),dp(c,14),dp(c,18),dp(c,14))
+            addView(text(c,title,24f,true).apply { tag="conversation-title"; setPadding(0,0,0,dp(c,6)); setLineSpacing(0f,1f) })
+            addView(mutedText(c,subtitle,17f).apply { tag="conversation-subtitle"; setPadding(0,0,0,0); setLineSpacing(0f,1f) })
+        },outline=R.drawable.figma_dec12_input),LinearLayout.LayoutParams(0,-2,2.25f))
+        addView(companionScene(c,R.drawable.figma_8f0b7,112,112,80,88),LinearLayout.LayoutParams(0,dp(c,120),1f).apply { marginStart=-dp(c,7) })
     }
     fun divider(c:Context)=View(c).apply {
         setBackgroundColor(border)
@@ -354,11 +366,25 @@ object Ui {
 
     // ── Bottom sheet (replaces AlertDialog everywhere) ─────────────────────
     class Sheet(val context:Context,title:String?,message:String?=null,overlay:Boolean=false,private val fullScreen:Boolean=false,paper:Boolean=false,showMascot:Boolean=true) {
-        val dialog=Dialog(context,android.R.style.Theme_Material_Light_Dialog_NoActionBar)
+        val dialog:Dialog=if(fullScreen) PageHandle(context) { cancelPage() } else Dialog(context,android.R.style.Theme_Material_Light_Dialog_NoActionBar)
         val body=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
         private val actions=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
         private var cancelled:(()->Unit)?=null
         private var handled=false
+        private fun cancelPage() { if(!handled) { handled=true; cancelled?.invoke() } }
+        /** Keep this form's actions directly after its content, in the same scroll area. */
+        fun compactContent(expand:List<View> = emptyList()):Sheet {
+            (body.parent as? ScrollView)?.isFillViewport=true
+            val card=body.parent?.parent as? ViewGroup
+            val outer=card?.parent as? ViewGroup
+            if(fullScreen) (outer?.getChildAt(0)?.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin=0
+            expand.forEach { view ->
+                (view.layoutParams as? LinearLayout.LayoutParams)?.let { params -> params.weight=1f; view.layoutParams=params }
+            }
+            (actions.parent as? ViewGroup)?.removeView(actions)
+            body.addView(actions)
+            return this
+        }
         init {
             val c=context
             val card=(if(fullScreen) LinearLayout(c) else MaxLayout(c)).apply {
@@ -375,13 +401,16 @@ object Ui {
                 addView(textButton(c,"‹ Back") { dialog.cancel() }.apply { textSize=19f*scale(c); gravity=Gravity.CENTER_VERTICAL or Gravity.START },LinearLayout.LayoutParams(0,dp(c,56),1f))
                 if(showMascot) addView(CompanionView(c),LinearLayout.LayoutParams(dp(c,42),dp(c,47)))
             },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(c,if(paper) 4 else 16) })
-            val panel=if(paper || !fullScreen) note(c,card) else card
+            val panel=if(!fullScreen) note(c,card) else card
             // Fill note pages while keeping their action bar outside the scrolling text.
-            if(paper && fullScreen) (card.layoutParams as FrameLayout.LayoutParams).height=-1
+            // Full-page flows keep a clear page background; individual cards carry the paper motif.
             outer.addView(panel,LinearLayout.LayoutParams(-1,if(fullScreen) 0 else -2,if(fullScreen) 1f else 0f).apply {
-                if(paper) { marginStart=dp(c,4); marginEnd=dp(c,10) }
+                if(paper && !fullScreen) { marginStart=dp(c,4); marginEnd=dp(c,10) }
             })
-            val root=FrameLayout(c).apply { addView(outer,FrameLayout.LayoutParams(-1,if(fullScreen) -1 else -2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)) }
+            val root=FrameLayout(c).apply {
+                if(fullScreen) setBackgroundColor(cream)
+                addView(outer,FrameLayout.LayoutParams(-1,if(fullScreen) -1 else -2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            }
             root.setOnApplyWindowInsetsListener { _,inset ->
                 outer.setPadding(inset.systemWindowInsetLeft,dp(c,10)+(if(fullScreen) inset.systemWindowInsetTop else 0),inset.systemWindowInsetRight,dp(c,18)+inset.systemWindowInsetBottom)
                 inset
@@ -389,14 +418,21 @@ object Ui {
             dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
             dialog.setContentView(root)
             dialog.setCanceledOnTouchOutside(!fullScreen)
-            dialog.setOnCancelListener { if(!handled) { handled=true; cancelled?.invoke() } }
+            dialog.setOnCancelListener { cancelPage() }
             dialog.window?.apply {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)); decorView.setPadding(0,0,0,0)
+                if(fullScreen) {
+                    clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+                    addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                    statusBarColor=cream
+                    decorView.systemUiVisibility=decorView.systemUiVisibility or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    if(android.os.Build.VERSION.SDK_INT>=29) isStatusBarContrastEnforced=false
+                }
                 setLayout(-1,if(fullScreen) -1 else -2); setGravity(Gravity.BOTTOM)
                 setDimAmount(if(fullScreen) 0f else 0.42f)
                 setWindowAnimations(android.R.style.Animation_InputMethod)
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
-                if(overlay) setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+                if(overlay && !fullScreen) setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
             }
         }
         fun content(v: View) = apply { body.addView(v) }
@@ -411,6 +447,50 @@ object Ui {
             actions.addView(lastAction)
         }
         fun dismiss() { handled = true; dialog.dismiss() }
+        internal fun afterClose(run:()->Unit) {
+            handled=true
+            if(dialog is PageHandle) dialog.afterClose(run) else { dialog.dismiss(); run() }
+        }
+        internal fun showPlanning(goal:String,cancel:()->Unit) {
+            body.removeAllViews()
+            actions.removeAllViews()
+            primaryAction=null
+            lastAction=null
+            (body.parent as? ScrollView)?.apply {
+                scrollTo(0,0)
+                isFillViewport=true
+            }
+            body.gravity=Gravity.CENTER_VERTICAL
+            content(PlanningScene(context))
+            content(text(context,"Finding where\nto start…",30f,true).apply {
+                gravity=Gravity.CENTER
+                setPadding(0,dp(context,8),0,dp(context,6))
+                setLineSpacing(0f,1f)
+                accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+            })
+            content(mutedText(context,"I’ll show you the first step soon.",18f).apply {
+                gravity=Gravity.CENTER
+                setPadding(0,0,0,dp(context,24))
+            })
+            content(column(context).apply {
+                background=outlined(context,surface,22)
+                setPadding(dp(context,18),dp(context,16),dp(context,18),dp(context,18))
+                addView(LinearLayout(context).apply {
+                    gravity=Gravity.CENTER_VERTICAL
+                    addView(artwork(context,R.drawable.figma_98321,22))
+                    addView(text(context,"Your request",17f,true).apply {
+                        setTextColor(primary)
+                        setPadding(dp(context,8),0,0,0)
+                    })
+                })
+                addView(text(context,goal,22f,true).apply {
+                    setPadding(0,dp(context,8),0,0)
+                })
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(context,12) }
+            })
+            action("Cancel",Style.SECONDARY,run=cancel)
+            onCancel(cancel)
+        }
         /** Two quieter actions side by side, e.g. Cancel · Stop. */
         fun footer(vararg items: Pair<String, () -> Unit>) = apply {
             val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }

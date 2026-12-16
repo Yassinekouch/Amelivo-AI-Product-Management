@@ -26,9 +26,9 @@ android {
 dependencies { testImplementation("junit:junit:4.13.2") }
 
 // Bundle the very same agent and validators used by the desktop gateway.
-// Only these three source files are included: never server keys, logs or tests.
+// Only the listed source files are included: never server keys, logs or tests.
 val mobileCore by tasks.registering(Sync::class) {
-    from(rootProject.file("server")) { include("agent.py", "generation.py", "milo_server.py") }
+    from(rootProject.file("server")) { include("agent.py", "generation.py", "milo_server.py", "step_trace.py") }
     into(layout.buildDirectory.dir("generated/mobileCore"))
 }
 chaquopy {

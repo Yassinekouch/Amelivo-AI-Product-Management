@@ -6,6 +6,7 @@ the provider transport is replaced with a cancellable Android HTTPS connection.
 import json
 import re
 import threading
+import step_trace as diagnostic
 import milo_server as core
 from agent import Agent, Rejected, SessionExpired
 
@@ -20,8 +21,15 @@ class ProviderFailure(RuntimeError):
 
 
 def handle(route, raw, provider, model, identity, transport):
+    sink = getattr(transport, "trace", None)
+    with diagnostic.tracing(sink, core.PRIVATE, route):
+        return _handle(route, raw, provider, model, identity, transport)
+
+
+def _handle(route, raw, provider, model, identity, transport):
     global _identity, _agent
     if not _lock.acquire(False):
+        diagnostic.emit("busy", status=429)
         return json.dumps({"status": 429, "data": {"error": "busy"}})
     try:
         def model_json(prompt, body, schema, max_tokens=350, agnes_hint=""):
@@ -35,9 +43,10 @@ def handle(route, raw, provider, model, identity, transport):
                            {"role": "user", "content": json.dumps(
                                {"data": json.loads(body), "response_schema": schema}, ensure_ascii=False)}]}
             response = json.loads(str(transport.post(json.dumps(request, ensure_ascii=False), body)))
+            diagnostic.emit("provider", status=response["status"])
             if response["status"] != 200:
                 raise ProviderFailure(response["status"], response.get("error", "provider_connection"))
-            content = response["data"]["choices"][0]["message"]["content"].strip()
+            content = core.model_content(response["data"])
             fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", content, re.I | re.S)
             return fenced.group(1) if fenced else content
 
@@ -58,15 +67,20 @@ def handle(route, raw, provider, model, identity, transport):
             return json.dumps({"status": 404, "data": {}})
         return json.dumps({"status": 200, "data": result}, ensure_ascii=False)
     except ProviderFailure as error:
+        diagnostic.failure("provider", error)
         return json.dumps({"status": error.status, "data": {"error": error.category}})
-    except SessionExpired:
+    except SessionExpired as error:
+        diagnostic.failure("session", error)
         return json.dumps({"status": 410, "data": {"error": "session_expired"}})
     except Rejected as error:
+        diagnostic.failure("validation", error)
         return json.dumps({"status": 409 if str(error) == "provider" else 422,
                            "data": {"error": "request_not_supported"}})
-    except (ValueError, TypeError, KeyError, IndexError):
+    except (ValueError, TypeError, KeyError, IndexError) as error:
+        diagnostic.failure("bridge", error)
         return json.dumps({"status": 502, "data": {"error": "model_response_invalid"}})
-    except Exception:
+    except Exception as error:
+        diagnostic.failure("bridge", error)
         # Never expose provider bodies, credentials, prompts or screen contents.
         return json.dumps({"status": 503, "data": {"error": "model_unavailable"}})
     finally:

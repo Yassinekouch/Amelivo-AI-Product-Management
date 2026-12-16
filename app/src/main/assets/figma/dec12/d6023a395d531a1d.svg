@@ -1,0 +1,9 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Keyboard">
+<path id="Vector" d="M6.66667 6.66667H25.3333C27.5425 6.66667 29.3333 8.45753 29.3333 10.6667V21.3333C29.3333 23.5425 27.5425 25.3333 25.3333 25.3333H6.66667C4.45753 25.3333 2.66667 23.5425 2.66667 21.3333V10.6667C2.66667 8.45753 4.45753 6.66667 6.66667 6.66667Z" stroke-width="2.4" stroke="#28558C"/>
+<g id="Vector_2">
+<path d="M8 12H9.33333ZM14.6667 12H16ZM21.3333 12H22.6667ZM8 16H9.33333ZM14.6667 16H16ZM21.3333 16H22.6667ZM10.6667 21.3333H21.3333Z" fill="black"/>
+<path d="M8 12H9.33333M14.6667 12H16M21.3333 12H22.6667M8 16H9.33333M14.6667 16H16M21.3333 16H22.6667M10.6667 21.3333H21.3333" stroke-width="2.4" stroke-linecap="round" stroke="#28558C"/>
+</g>
+</g>
+</svg>

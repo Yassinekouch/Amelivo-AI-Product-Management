@@ -92,9 +92,17 @@ internal object SharingUi {
         val namesWithPosition=positions.map { key(it.substringBeforeLast(':')) }.toSet()
         val values=(positions+screen).filter { it.isNotBlank() && key(it) !in namesWithPosition }.distinctBy(::key)
         if(includeRequest && request.isNotEmpty()) {
-            addView(heading(context,"Your request"))
-            addView(Ui.text(context,request.first(),22f,true)); addView(Ui.divider(context))
+            addView(Ui.note(context,column(context).apply {
+                setPadding(Ui.dp(context,16),Ui.dp(context,10),Ui.dp(context,16),Ui.dp(context,16))
+                addView(heading(context,"Your request"))
+                addView(Ui.text(context,request.first(),24f,true))
+            },outline=R.drawable.figma_dec12_receipt).apply {
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply { marginStart=Ui.dp(context,12); marginEnd=Ui.dp(context,10); bottomMargin=Ui.dp(context,18) }
+            })
         }
+        addView(column(context).apply {
+            background=Ui.bg(android.graphics.Color.rgb(242,246,247),Ui.dp(context,24).toFloat())
+            setPadding(Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,12),Ui.dp(context,16))
         if(apps.isNotEmpty()) {
             if(compactApps) addView(listLink(context,"App list · ${apps.size} ${if(apps.size==1) "app" else "apps"}") { allApps(context,apps) })
             else {
@@ -131,10 +139,11 @@ internal object SharingUi {
             }
             addView(disclosure(context,"Other shared information",contextDetails))
         }
+        })
     }
     fun consent(context:Context,overlay:Boolean=false,title:String="Share for help?"):Ui.Sheet = Ui.flow(context,title,null,overlay)
         .content(Ui.text(context,"📱  Your page   →   ☁️  AI help",20f,true))
-        .content(Ui.text(context,"Your question, recent messages and the words and buttons on your screen.",18f).apply { setPadding(0,Ui.dp(context,12),0,Ui.dp(context,12)) })
+        .content(Ui.text(context,"Your request, recent messages, phone model, Android version, system language, app details, screen text, button regions and setting changes. No screenshots. This phone remembers successful steps, setting changes, review reasons and completion counts. Only matching action hints, prior slider readings and counts are shared for guidance. Clear them in the guidance menu.",18f).apply { setPadding(0,Ui.dp(context,12),0,Ui.dp(context,12)) })
         .content(Ui.mutedText(context,"Passwords and typed text stay out. Stop ends sharing.",17f))
         .content(privacyLine(context))
 
@@ -182,18 +191,23 @@ internal object SharingUi {
         val sheet=Ui.flow(context,null,overlay=true,showMascot=false)
         sheet.content(LinearLayout(context).apply {
             gravity=Gravity.CENTER_VERTICAL
-            addView(Ui.companionScene(context,R.drawable.figma_fbec1,120,113,89,98,5f),LinearLayout.LayoutParams(Ui.dp(context,120),Ui.dp(context,123)).apply { marginStart=-Ui.dp(context,16); marginEnd=Ui.dp(context,12) })
             addView(Ui.text(context,"Ready when\nyou are.",30f,true),LinearLayout.LayoutParams(0,-2,1f))
+            addView(Ui.companionScene(context,R.drawable.figma_fbec1,120,113,89,98,5f),LinearLayout.LayoutParams(Ui.dp(context,120),Ui.dp(context,123)))
         })
         sheet.content(Ui.note(context,column(context).apply {
-            setPadding(Ui.dp(context,18),Ui.dp(context,12),Ui.dp(context,18),Ui.dp(context,22))
-            minimumHeight=Ui.dp(context,145)
-            addView(Ui.mutedText(context,"Your request",18f))
-            addView(Ui.text(context,question,26f,true))
-        }).apply { layoutParams=LinearLayout.LayoutParams(-1,-2).apply { marginStart=Ui.dp(context,10); marginEnd=Ui.dp(context,4); topMargin=Ui.dp(context,20); bottomMargin=Ui.dp(context,18) } })
-        sheet.content(Ui.text(context,"I’ll share these details with AI to find where to begin.",20f))
-            .content(summary(context,"What you share",detail) { detailPage(context,"What you share",sections,parent=sheet) })
-            .content(privacyLine(context))
+            setPadding(Ui.dp(context,18),Ui.dp(context,10),Ui.dp(context,18),Ui.dp(context,14))
+            minimumHeight=Ui.dp(context,105)
+            addView(Ui.mutedText(context,"Your request",18f).apply { setPadding(0,Ui.dp(context,16),0,0) })
+            addView(Ui.text(context,question,24f,true))
+        }).apply { layoutParams=LinearLayout.LayoutParams(-1,-2).apply { marginStart=Ui.dp(context,10); marginEnd=Ui.dp(context,4); topMargin=Ui.dp(context,4); bottomMargin=Ui.dp(context,12) } })
+        sheet.content(column(context).apply {
+            background=Ui.bg(android.graphics.Color.rgb(242,246,247),Ui.dp(context,24).toFloat())
+            setPadding(Ui.dp(context,10),Ui.dp(context,12),Ui.dp(context,10),Ui.dp(context,10))
+            addView(Ui.text(context,"I’ll share these details with AI to find where to begin.",19f).apply { setPadding(Ui.dp(context,6),0,Ui.dp(context,6),0) })
+            addView(summary(context,"Your privacy",detail) { detailPage(context,"What you share",sections,parent=sheet) },
+                LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(context,12) })
+            addView(privacyLine(context).apply { setPadding(0,Ui.dp(context,10),0,0) })
+        })
         return sheet
     }
     fun launch(context:Context,goal:String,app:App?,website:String?,summary:String,sections:List<Section>?):Ui.Sheet {
@@ -217,20 +231,21 @@ internal object SharingUi {
             addView(Ui.text(context,"First, we’ll\nopen…",29f,true),LinearLayout.LayoutParams(0,-2,1f))
             addView(Ui.companionScene(context,R.drawable.figma_ef7e6,116,108,87,96,4f),LinearLayout.LayoutParams(Ui.dp(context,116),Ui.dp(context,116)).apply { marginEnd=-Ui.dp(context,8) })
         })
-        sheet.content(Ui.note(context,destination).apply { layoutParams=LinearLayout.LayoutParams(-1,-2).apply { marginStart=Ui.dp(context,6); marginEnd=Ui.dp(context,4); topMargin=Ui.dp(context,18); bottomMargin=Ui.dp(context,16) } })
+        sheet.content(Ui.note(context,destination,outline=R.drawable.figma_dec12_destination).apply { layoutParams=LinearLayout.LayoutParams(-1,-2).apply { marginStart=Ui.dp(context,6); marginEnd=Ui.dp(context,4); topMargin=Ui.dp(context,18); bottomMargin=Ui.dp(context,16) } })
             .content(heading(context,"Your goal"))
             .content(Ui.text(context,goal,23f,true))
             .content(Ui.text(context,"You tap. I guide you.",19f))
-            .content(summary(context,"Plan & sharing","Request · app list") { detailPage(context,"Plan & sharing",sections.orEmpty(),summary,sheet) })
+            .content(summary(context,"Your privacy","Request · app list") { detailPage(context,"Plan & sharing",sections.orEmpty(),summary,sheet) })
         return sheet
     }
 
     fun receipt(context:Context,sections:List<Section>?,checking:Boolean=false):Ui.Sheet {
-        val sheet=Ui.flow(context,"Shared for this step",null,true,paper=true)
+        val sheet=Ui.flow(context,"Your privacy",null,true,paper=true).content(Ui.mutedText(context,"Shared for this step",18f).apply { typeface=Ui.heavy })
         return if(sections==null) sheet.content(Ui.text(context,
             if(checking) "Sharing details will appear after this check." else "Sharing has not been confirmed for this step.",18f))
         else sheet.content(information(context,sections,includeRequest=true))
     }
+
     fun sharedDetails(context:Context,sections:List<Section>?):View =
         if(sections==null) Ui.mutedText(context,"Sharing not confirmed",16f)
         else disclosure(context,"Shared for this step",information(context,sections,includeRequest=true),resource=R.drawable.ic_share,soft=true)
@@ -240,8 +255,23 @@ internal object SharingUi {
         val preview=sections.orEmpty().firstOrNull { it.title=="Buttons and settings" }?.lines?.firstOrNull { it.endsWith("%") }
         val summary=listOfNotNull(when { apps.size==1 -> appName(context,apps.first()); apps.size>1 -> "${apps.size} apps"; else -> null },preview?.take(48)).joinToString(" · ")
         // Sharing is a disclosure, not another progress indicator.
-        val title=when { checking -> "What’s being shared"; sections!=null -> "Shared this step"; else -> "Sharing details" }
+        val title="Your privacy"
         return summary(context,title,summary,open)
+    }
+
+    /** Figma's single-line disclosure. The same full receipt opens on tap. */
+    fun compactStep(context:Context,sections:List<Section>?,checking:Boolean,open:()->Unit):View=LinearLayout(context).apply {
+        gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,48)
+        background=Ui.pressable(context,android.graphics.Color.TRANSPARENT,15)
+        addView(android.widget.FrameLayout(context).apply {
+            addView(Ui.artwork(context,R.drawable.figma_compact_seal,32),android.widget.FrameLayout.LayoutParams(Ui.dp(context,32),Ui.dp(context,32),Gravity.CENTER))
+            addView(Ui.artwork(context,R.drawable.figma_28544,22),android.widget.FrameLayout.LayoutParams(Ui.dp(context,22),Ui.dp(context,22),Gravity.CENTER))
+        },LinearLayout.LayoutParams(Ui.dp(context,32),Ui.dp(context,32)).apply { marginEnd=Ui.dp(context,5) })
+        val title="Your privacy"
+        addView(Ui.text(context,title,15f,true).apply { setPadding(0,Ui.dp(context,4),0,Ui.dp(context,4)); setLineSpacing(0f,1f) },LinearLayout.LayoutParams(0,-2,1f))
+        addView(Ui.artwork(context,R.drawable.figma_28429,23),LinearLayout.LayoutParams(Ui.dp(context,23),Ui.dp(context,23)))
+        contentDescription="$title. Show details."
+        isClickable=true; isFocusable=true; setOnClickListener { open() }
     }
 
     fun minimized(context:Context,sections:List<Section>,open:()->Unit,stop:()->Unit):View=LinearLayout(context).apply {
@@ -300,8 +330,18 @@ internal object SharingUi {
             return (0 until rows.length()).mapNotNull { (rows.opt(it) as? String)?.takeIf(String::isNotBlank) }
         }
         val event=payload.optJSONObject("event") ?: JSONObject()
+        fun details(obj:JSONObject?):List<String> = obj?.keys()?.asSequence()?.map { key ->
+            key.replace('_',' ')+": "+obj.optString(key)
+        }?.toList().orEmpty()
+        val device=details(payload.optJSONObject("device") ?: event.optJSONObject("device"))
+        val rememberedApp=payload.words("successful_app").ifBlank { event.words("successful_app") }
+        val matched=details(payload.optJSONObject("successful_step"))+listOf(rememberedApp).filter(String::isNotBlank)
+        val page=details(payload.optJSONObject("page"))
+        val regions=details(payload.optJSONObject("locations"))
+        val controls=details(payload.optJSONObject("switches"))+details(payload.optJSONObject("slider_display"))
+        val operation=details(payload.optJSONObject("operation"))
         val input=listOf(payload.words("question"),payload.words("goal"),payload.words("desired_result"),event.words("goal"),event.words("message"))
-        val apps=event.optJSONArray("apps") ?: payload.optJSONArray("apps")
+        val apps=event.optJSONArray("apps") ?: payload.optJSONArray("apps") ?: payload.optJSONArray("available_apps")
         val positions=payload.optJSONObject("slider_positions")
         val settings=positions?.keys()?.asSequence()?.map { "$it: ${positions.getInt(it)}%" }?.toList().orEmpty()
         val axes=payload.optJSONObject("slider_axes")
@@ -318,6 +358,12 @@ internal object SharingUi {
             if(payload.optBoolean("can_scroll_forward")) "More items are below this screen." else "No further downward scrolling was detected."
         ) else emptyList()
         return listOf(
+            Section("","From a successful task",matched,"A previous route is only a suggestion for this screen."),
+            Section("","Phone and Android",device),
+            Section("","App and screen details",page),
+            Section("","Button locations",regions,"Only approximate areas are shared."),
+            Section("","Switches and displayed values",controls),
+            Section("","Last action",operation),
             Section("💬","Your request",input.filter(String::isNotBlank).distinct()),
             Section("🗨","Our recent conversation",(payload.lines("conversation")+event.lines("conversation")+payload.lines("user_requests")).distinct(),
                 "Recent messages that help remember your goal."),

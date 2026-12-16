@@ -19,6 +19,16 @@ public class SelectionFixtureActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL); body.setPadding(24, 30, 24, 24);
         title(body, "Selection control test");
+        for (String section : new String[]{"Name", "Address"}) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            title(row, section);
+            Button edit = new Button(this);
+            edit.setText("Edit");
+            edit.setAllCaps(false);
+            row.addView(edit);
+            body.addView(row);
+        }
         RadioGroup nativeGroup = new RadioGroup(this);
         String[] labels = {"Option One", "Option Two", "Option Three"};
         for (int i = 0; i < labels.length; i++) {

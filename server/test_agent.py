@@ -15,6 +15,34 @@ class AgentTests(unittest.TestCase):
     def setUp(self):
         m.AGENT.sessions.clear()
 
+    def test_cross_app_return_keeps_goal_and_stops_repeated_launch(self):
+        sid = self.start()["session"]
+        session = m.AGENT.sessions[sid]
+        clock, browser = [app["package"] for app in APPS]
+        with patch.object(m, "generate", return_value=dict(STEP)) as generate:
+            for app in (clock, browser, clock):
+                m.AGENT.handle(self.screen(sid, {"type": "screen"}, package=app))
+        ctx = generate.call_args.args[0]
+        self.assertEqual(ctx["desired_result"], "Set an alarm for 7")
+        self.assertEqual(ctx["agent_plan"]["recent_apps"], [clock, browser, clock])
+        with patch.object(m, "plan_task", return_value=dict(PLAN, app_package=browser)):
+            result = m.AGENT._replan(session, ctx, "Try another app", [])
+        self.assertIn("route_loop", result["trace"])
+        self.assertEqual(result["tool"], "ask_user")
+
+    def test_same_caption_different_rows_resolves_current_id(self):
+        keys = ["Edit · Name", "Edit · Address"]
+        data = self.screen("", {"type": "start", "goal": "Edit address", "on_current_screen": True},
+                           labels=keys, controls=keys, control_rows={"c0": ["Edit", "Name"], "c1": ["Edit", "Address"]})
+        replies = [contract("", "observed"), proposal("c1", "tap", answer="Tap Edit next to Address."), review()]
+        with patch.object(m, "model_json", side_effect=[json.dumps(r) for r in replies]):
+            result = m.AGENT.handle(data)
+        self.assertEqual(result["args"]["target"], keys[1])
+        self.assertEqual(result["args"]["target_id"], "c1")
+        data["control_rows"]["c1"][1] = "Name"
+        with self.assertRaises(Rejected):
+            m.AGENT.handle(data)
+
     def screen(self, session, event, **kw):
         data = dict(provider=m.PROVIDER, session=session, event=event, package="com.google.android.deskclock",
                     labels=["Alarm", "Clock", "Timer"], controls=["Alarm", "Clock", "Timer"])
@@ -72,6 +100,113 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(context["task"])
         self.assertEqual(context["desired_result"], "Set an alarm for 7")
         self.assertEqual((reply["tool"], reply["args"]["target"]), ("show_step", "Alarm"))
+
+    def test_installed_apps_reach_writer_reviewer_and_reflection_as_data(self):
+        session = self.start()["session"]
+        with patch.object(m, "generate", return_value=dict(STEP)) as guide:
+            m.AGENT.handle(self.screen(session, {"type": "screen"}))
+        context = guide.call_args.args[0]
+        self.assertEqual(context["_available_apps"], APPS)
+        from generation import Generator, observation
+        state = {"contract": {"criteria": []}, "baseline": []}
+        self.assertEqual(Generator.state_data(context, state, observation(context))["available_apps"], APPS)
+        decision = json.dumps({"tool": "guide_step", "message": "", "note": ""})
+        with patch.object(m, "model_json", return_value=decision) as model, patch.object(m, "generate", return_value=dict(STEP)):
+            m.AGENT.handle(self.screen(session, {"type": "user_message", "message": "Help me continue"}))
+        self.assertEqual(json.loads(model.call_args.args[1])["available_apps"], APPS)
+
+    def test_invisible_installed_app_can_be_proposed_without_being_a_tap_target(self):
+        data = self.screen(None, {"type": "start", "goal": "Set an alarm for 7",
+                                 "on_current_screen": True, "apps": APPS},
+                           package="org.example.launcher", labels=["Gallery"], controls=["Gallery"])
+        replan = dict(STEP, action="replan", target="", answer="Let’s open Clock to set your alarm.")
+        with patch.object(m, "generate", return_value=replan), patch.object(m, "plan_task", return_value=dict(PLAN)) as planner:
+            result = m.AGENT.handle(data)
+        self.assertEqual(result["tool"], "open_app")
+        self.assertEqual(result["args"]["app_package"], APPS[0]["package"])
+        self.assertEqual(planner.call_args.args[0]["apps"], APPS)
+        self.assertEqual(m.AGENT.sessions[result["session"]].goal, "Set an alarm for 7")
+
+    def test_failed_generation_tries_one_installed_route_before_showing_retry(self):
+        from generation import recovery
+        data = self.screen(None, {"type": "start", "goal": "Set an alarm for 7",
+                                 "on_current_screen": True, "apps": APPS},
+                           package="org.example.launcher", labels=["Gallery"], controls=["Gallery"])
+        with patch.object(m, "generate", return_value=recovery("writer_invalid")) as guide, patch.object(m, "plan_task", return_value=dict(PLAN)) as planner:
+            result = m.AGENT.handle(data)
+        self.assertEqual(result["tool"], "open_app")
+        self.assertIn("recover_route", result["trace"])
+        self.assertEqual(guide.call_count, 1)
+        self.assertEqual(planner.call_count, 1)
+        self.assertNotIn("recovery", result["args"])
+        self.assertNotEqual(result["tool"], "finish")
+
+    def test_no_route_does_not_loop_or_reopen_current_app(self):
+        from generation import recovery
+        for apps, failure in (([], False), (APPS, False), (APPS, True)):
+            with self.subTest(apps=bool(apps), planner_failure=failure):
+                data = self.screen(None, {"type": "start", "goal": "Set an alarm",
+                                         "on_current_screen": True, "apps": apps})
+                with patch.object(m, "generate", return_value=recovery()) as guide, patch.object(m, "plan_task", return_value=dict(PLAN), side_effect=ValueError("route") if failure else None) as planner:
+                    result = m.AGENT.handle(data)
+                self.assertEqual(result["tool"], "show_step")
+                self.assertTrue(result["args"]["recovery"])
+                self.assertEqual(guide.call_count, 1)
+                self.assertEqual(planner.call_count, 1 if apps else 0)
+
+    def test_valid_on_screen_step_does_not_add_a_planner_call(self):
+        session = self.start()["session"]
+        with patch.object(m, "generate", return_value=dict(STEP)), patch.object(m, "plan_task") as planner:
+            result = m.AGENT.handle(self.screen(session, {"type": "screen"}))
+        self.assertEqual(result["tool"], "show_step")
+        planner.assert_not_called()
+
+    def test_retry_preserves_result_check_and_does_not_change_apps(self):
+        from generation import recovery
+        session = self.start()["session"]
+        done = dict(STEP, target="", action="explain", status="complete",
+                    answer="Your alarm is saved.", evidence=["Alarm saved"])
+        with patch.object(m, "generate", side_effect=[recovery("completion_unverified"), done]) as guide, \
+                patch.object(m, "plan_task") as planner:
+            first = m.AGENT.handle(self.screen(session, {"type": "tool_result", "outcome": "check"}, labels=["Alarm saved"], controls=[]))
+            second = m.AGENT.handle(self.screen(session, {"type": "screen"}, labels=["Alarm saved"], controls=[]))
+        self.assertTrue(first["args"]["recovery"])
+        self.assertEqual(second["tool"], "finish")
+        self.assertTrue(guide.call_args.args[0]["verify_result"])
+        self.assertEqual(guide.call_args.args[0]["agent_plan"]["previous_failure"], "completion_unverified")
+        planner.assert_not_called()
+
+    def test_same_screen_failure_asks_once_instead_of_repeating_retry(self):
+        from generation import recovery
+        session = self.start()["session"]
+        with patch.object(m, "generate", return_value=recovery("writer_invalid")), patch.object(m, "plan_task") as planner:
+            first = m.AGENT.handle(self.screen(session, {"type": "screen"}))
+            second = m.AGENT.handle(self.screen(session, {"type": "screen"}))
+        self.assertEqual(first["args"]["action"], "retry")
+        self.assertEqual(second["tool"], "ask_user")
+        self.assertEqual(second["args"]["action"], "clarify")
+        planner.assert_not_called()
+
+    def test_changed_screen_does_not_inherit_failed_attempt(self):
+        from generation import recovery
+        session = self.start()["session"]
+        with patch.object(m, "generate", side_effect=[recovery("review_rejected"), STEP]) as guide:
+            m.AGENT.handle(self.screen(session, {"type": "screen"}))
+            result = m.AGENT.handle(self.screen(session, {"type": "screen"}, labels=["Alarm", "Saved"], controls=["Alarm"]))
+        self.assertEqual(result["args"]["target"], "Alarm")
+        self.assertNotIn("previous_failure", guide.call_args.args[0]["agent_plan"])
+
+    def test_app_catalog_is_validated_and_sensitive_apps_are_not_exposed(self):
+        data = self.screen(None, {"type": "start", "goal": "Choose a route", "on_current_screen": True,
+            "apps": APPS + [{"package": "com.example.bank", "name": "Bank"},
+                            {"package": "org.example.tool", "name": "password vault"}]})
+        with patch.object(m, "generate", return_value=dict(STEP)) as guide:
+            result = m.AGENT.handle(data)
+        self.assertEqual(guide.call_args.args[0]["_available_apps"], APPS)
+        self.assertEqual(m.AGENT.sessions[result["session"]].apps, APPS)
+        data["event"]["apps"] = [{"package": "invented/path", "name": "Tool"}]
+        with self.assertRaises(Rejected):
+            m.AGENT.handle(data)
 
     def test_done_verifies_and_finishes_with_visible_evidence(self):
         session = self.start()["session"]

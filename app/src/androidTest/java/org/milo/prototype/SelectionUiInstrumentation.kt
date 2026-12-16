@@ -36,6 +36,9 @@ class SelectionUiInstrumentation:Instrumentation() {
             context.startActivity(Intent().setComponent(ComponentName(context.packageName,SelectionFixtureActivity::class.java.name)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             await { read().app==context.packageName && "Selected: Comfortable" in read().labels }
             val before=read()
+            require("Edit" !in before.controls)
+            require(before.rowControls["Edit · Address"]==Guide.RowControl("Edit","Address"))
+            require(before.rowControls["Edit · Name"]==Guide.RowControl("Edit","Name"))
             require("Selected: Option One" in before.labels && "Selected: Option Two" !in before.labels)
             require("Selected: Compact" !in before.labels && "Selected: Spacious" !in before.labels)
             require(before.labels.none { "private fixture" in it }) { "Editable values or state descriptions were shared" }
@@ -46,8 +49,11 @@ class SelectionUiInstrumentation:Instrumentation() {
             fun payload(screen:Guide.Screen)=AiClient(targetContext).screenPayload(screen,goal,emptyList(),true,false,"",emptyList(),listOf(goal),goal).put("provider","openai")
             fun turn(data:JSONObject,replies:List<JSONObject>)=JSONObject(bridge.callAttr("handle","/agent",data.toString(),"openai","fixture-model","native-selection-test",ModelFixture(replies)).toString())
             val contract=JSONObject("""{"goal":"Use a roomier layout","goal_changed":false,"criteria":[{"id":"one","description":"A roomier layout than the initial selection is now selected","comparison":"observed","control":"","value":"","evidence_kind":"selection_change"}]}""")
+            val controls=payload(before).getJSONArray("controls")
+            fun id(label:String)="c"+(0 until controls.length()).single { controls.getString(it)==label }
+            require(payload(before).getJSONObject("control_rows").getJSONArray(id("Edit · Address")).getString(1)=="Address")
             fun proposal(done:Boolean)=JSONObject().put("answer",if(done) "Your roomier layout is selected." else "Tap Spacious.").put("feedback","")
-                .put("target",if(done) "" else "Spacious").put("action",if(done) "explain" else "tap").put("status",if(done) "complete" else "working").put("evidence",JSONArray()).put("progress","")
+                .put("target",if(done) "" else id("Spacious")).put("action",if(done) "explain" else "tap").put("status",if(done) "complete" else "working").put("evidence",JSONArray()).put("progress","")
             fun review(done:Boolean)=JSONObject().put("step_valid",true).put("verdict",if(done) "achieved" else "in_progress").put("reason","")
                 .put("checks",JSONArray().put(JSONObject().put("id","one").put("satisfied",done).put("evidence",if(done) JSONArray().put("Selected: Spacious") else JSONArray())))
                 .put("bindings",JSONArray()).put("completion_valid",done).put("completion_message",if(done) "Your roomier layout is selected." else "")

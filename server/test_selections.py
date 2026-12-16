@@ -180,5 +180,33 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(result["status"], "complete")
 
 
+    def test_result_check_repairs_missing_citation_before_asking_for_next_step(self):
+        state = self.initial()
+        ctx = screen("Higher"); ctx["verify_result"] = True
+        result, model = self.generate(ctx, state, [dict(review(True, "Higher"), completion_valid=True), dict(review(True), completion_valid=True)])
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(model.call_count, 2)
+        self.assertTrue(all(json.loads(call.args[1])["proposal"]["outcome_only"] for call in model.call_args_list))
+        self.assertEqual(state["initial_selections"][0]["evidence"], ["Selected: Standard"])
+
+    def test_result_check_cannot_repair_an_unchanged_choice_into_success(self):
+        ctx = screen(); ctx["verify_result"] = True
+        result, model = self.generate(ctx, self.initial(), [review(True), instruction(), review()])
+        self.assertNotEqual(result["status"], "complete")
+        self.assertFalse(any(json.loads(call.args[1]).get("review_repair") for call in model.call_args_list))
+
+    def test_representation_update_schema_keeps_all_original_goal_ids(self):
+        other = {"id":"already-known", "description":"An additional requested outcome", "comparison":"observed", "control":"", "value":"", "package":""}
+        initial = {"id":"relative-outcome", "description":"Increase the requested value", "comparison":"increase", "control":"", "value":"", "package":""}
+        state = {"contract":{"goal":GOAL,"criteria":[initial,other]},"baseline":[],"requests":json.dumps([GOAL])}
+        updated=contract();updated["criteria"][0]["id"]="relative-outcome"
+        updated["criteria"].append(dict(other,evidence_kind="observed"))
+        model=Mock(return_value=json.dumps(updated));generator=Generator(model,m.PRIVATE,"fixture","fixture")
+        current=observation(screen());generator.capture_baseline(state,current);generator.contract(screen(),state,current)
+        output=model.call_args.args[2]["properties"]["criteria"]
+        self.assertEqual(output["minItems"],2);self.assertEqual(output["maxItems"],2)
+        self.assertEqual(output["items"]["properties"]["id"]["enum"],["relative-outcome","already-known"])
+        self.assertEqual(state["contract"]["criteria"][1],other)
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,15 +22,21 @@ internal object DirectAi {
             val result=JSONObject(Python.getInstance().getModule("mobile_bridge").callAttr("handle",route,payload.toString(),
                 AiConfig.provider(context),AiConfig.model(context),identity,transport).toString())
             result.getInt("status") to result.optJSONObject("data")
-        } catch(_:Exception) { 503 to JSONObject().put("error","model_unavailable") }
+        } catch(e:Exception) {
+            transport.trace("bridge_failure exception=${e.javaClass.simpleName}")
+            503 to JSONObject().put("error","model_unavailable")
+        }
     }
 }
 
 /** Public methods are called by Python. Never log request bodies or credentials. */
 class DirectTransport internal constructor(
-    private val endpoint:String, private val key:String,
+    private val endpoint:String, private val key:String, private val requestId:Int=0,
     private val shared:(JSONObject)->Unit
 ) {
+    fun trace(line:String) {
+        if(BuildConfig.DEBUG) android.util.Log.d("AmelivoLoop","request=$requestId $line")
+    }
     @Volatile private var cancelled=false
     @Volatile private var connection:HttpURLConnection?=null
     fun cancel() { cancelled=true; connection?.disconnect() }
@@ -53,7 +59,19 @@ class DirectTransport internal constructor(
             val raw=conn.inputStream.bufferedReader().use { it.readText().also { text -> require(text.length<=1_000_000) } }
             if(cancelled) error(499,"cancelled") else JSONObject().put("status",200).put("data",JSONObject(raw)).toString()
         } catch(_:java.net.SocketTimeoutException) { error(504,"model_timeout") }
-        catch(_:Exception) { error(if(cancelled) 499 else 503,if(cancelled) "cancelled" else "connection_unavailable") }
+        catch(e:Exception) {
+            if(cancelled) return error(499,"cancelled")
+            val reason=when(e) {
+                is java.net.UnknownHostException -> "dns_failed"
+                is javax.net.ssl.SSLException -> "tls_failed"
+                is java.net.ConnectException -> "connect_failed"
+                is org.json.JSONException, is IllegalArgumentException -> "response_invalid"
+                else -> "transport_failed"
+            }
+            trace("transport=$reason exception=${e.javaClass.simpleName}")
+            if(reason=="response_invalid") error(502,"model_response_invalid")
+            else error(503,"connection_unavailable")
+        }
         finally { conn.disconnect(); if(connection===conn) connection=null }
     }
 }

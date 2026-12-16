@@ -5,7 +5,10 @@ object Guide {
     const val PACKAGE="org.milo.prototype"
     const val TRAVEL_PACKAGE="org.amelivo.travel"
     const val PAUSED="This screen may contain private details, so I’ve paused reading. Enter passwords or card details directly in the app. Check the total and terms yourself before confirming."
-    data class Screen(val key:String,val labels:Set<String>,val safe:Boolean,val app:String=PACKAGE,val controls:Set<String> = emptySet(),val fields:Set<String> = emptySet(),val confirmedFields:Set<String> = emptySet(),val canScrollForward:Boolean=false,val sliders:Set<String> = emptySet(),val sliderPositions:Map<String,Int> = emptyMap(),val sliderAxes:Map<String,String> = emptyMap()) {
+    data class RowControl(val caption:String,val context:String)
+    data class Screen(val key:String,val labels:Set<String>,val safe:Boolean,val app:String=PACKAGE,val controls:Set<String> = emptySet(),val fields:Set<String> = emptySet(),val confirmedFields:Set<String> = emptySet(),val canScrollForward:Boolean=false,val sliders:Set<String> = emptySet(),val sliderPositions:Map<String,Int> = emptyMap(),val sliderAxes:Map<String,String> = emptyMap(),val rowControls:Map<String,RowControl> = emptyMap(),val sliderDisplay:Map<String,String> = emptyMap(),
+        val pageType:String="app",val heading:String="",val keyboard:Boolean=false,val dialogHint:Boolean=false,
+        val locations:Map<String,String> = emptyMap(),val switches:Map<String,Boolean> = emptyMap()) {
         val isBookingDemo get()=app==TRAVEL_PACKAGE && key.startsWith("booking:")
     }
     fun sliderPositionLabel(name:String,position:Int) = "Slider position: $name ($position%)"
