@@ -16,7 +16,7 @@ Original source: [Amelivo project Drive](https://drive.google.com/drive/folders/
 - [Historical research](../mvp/docs/RESEARCH.md), [observations](../mvp/docs/OBSERVATIONS.md), [verification](../mvp/docs/VERIFICATION.md), [V1 verification](../mvp/docs/VERIFICATION_V1.md), [V0.3 verification](../mvp/docs/VERIFICATION_V03.md).
 - [Screenshot catalogue](screenshots/) — documented early-version images and the presentation capture set.
 - [Historical UI images](../mvp/docs/images/).
-- [Presentation screenshots](../deliverables/presentation-assets/screenshots/) and [verified video frames](../deliverables/presentation-assets/preview/verified/).
+- [V1 presentation screenshots](../deliverables/presentation-assets/v1/screenshots/) and [V1 verified video frames](../deliverables/presentation-assets/v1/preview/verified/); [official final demo](../deliverables/presentation-assets/final-demo/).
 - [Assignment presentations](../deliverables/assignments/) document earlier iterations and decisions.
 
 The original screenshot filenames are retained. The supplied Drive and repository files do not provide a reliable V1/V2/V3 label for every screenshot; use the version-specific reports and assignment presentations rather than infer a version from a filename.

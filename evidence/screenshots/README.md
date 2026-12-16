@@ -19,8 +19,12 @@ The archived [v0.1 verification report](../../mvp/docs/VERIFICATION_V1.md) ident
 
 The exact V2/V3 screenshot labels from the team's design iteration history were not supplied. No screenshot has been reassigned to an unverified version.
 
-## Presentation and final demo
+## V1 presentation assets (historical)
 
-- [Presentation screenshots](../../deliverables/presentation-assets/screenshots/)
-- [Verified frames](../../deliverables/presentation-assets/preview/verified/)
-- [Final demo recording](../../deliverables/presentation-assets/Amelivo-Demo-1080p.mp4) (same blob as the final demo on the original main branch).
+- [V1 screenshots](../../deliverables/presentation-assets/v1/screenshots/)
+- [V1 verified frames](../../deliverables/presentation-assets/v1/preview/verified/)
+- [V1 weather demo](../../deliverables/presentation-assets/v1/Amelivo-V1-Weather-Demo-1080p.mp4)
+
+## Final product demo
+
+- [Official final demo](../../deliverables/presentation-assets/final-demo/) — the video attached to the main README.
