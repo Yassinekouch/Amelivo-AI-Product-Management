@@ -8,7 +8,7 @@
 
 Amelivo helps older adults complete everyday tasks on Android. Say or type **“Make the text bigger”** and Amelivo guides you through Settings, one step at a time. You make every tap and swipe.
 
-[Watch the demo](#product-demo) · [Phone setup](docs/MOBILE_TESTING.md) · [Developer guide](docs/DEVELOPMENT.md)
+[Watch the demo](#product-demo) · [Phone setup](mvp/docs/MOBILE_TESTING.md) · [Developer guide](mvp/docs/DEVELOPMENT.md)
 
 ## Product demo
 
@@ -33,7 +33,7 @@ The default setup runs the guidance logic on the phone and connects to a model o
 
 **Install** — Download the APK above, open it on your Android device, then skip to **Connect and try it**.
 
-**Build from source (optional)** — Install Android SDK Platform 37, Platform-Tools, and JDK 25. Set `ANDROID_HOME` to your SDK directory. Start an emulator or connect a phone with USB debugging enabled, then run from the repository root.
+**Build from source (optional)** — Install Android SDK Platform 37, Platform-Tools, and JDK 25. Set `ANDROID_HOME` to your SDK directory. Start an emulator or connect a phone with USB debugging enabled, then run from the `mvp/` directory (first run `cd mvp` from the repository root).
 
 | Platform | Build and install |
 | --- | --- |
@@ -66,11 +66,22 @@ A step can include your request, app names, screen labels, control values, devic
 
 | Component | Where to start |
 | --- | --- |
-| Android interface and screen reading | [App source](app/src/main/java/org/milo/prototype/) |
-| Task state and next-step decisions | [Agent](server/agent.py) |
-| Guidance generation and verification | [Generator](server/generation.py) |
-| Optional computer gateway for Ollama or Agnes | [Launcher](tools/start_milo.py) · [Gateway](server/milo_server.py) |
+| Android interface and screen reading | [App source](mvp/app/src/main/java/org/milo/prototype/) |
+| Task state and next-step decisions | [Agent](mvp/server/agent.py) |
+| Guidance generation and verification | [Generator](mvp/server/generation.py) |
+| Optional computer gateway for Ollama or Agnes | [Launcher](mvp/tools/start_milo.py) · [Gateway](mvp/server/milo_server.py) |
 
 The optional gateway uses the same guidance code as the phone. Use the gateway from this checkout so it supports sharing previews.
 
-**Prototype limits** — Guidance depends on what each app exposes through Android Accessibility. Missing labels, custom controls, or ambiguous screen changes can prevent Amelivo from verifying a step. See [how guidance is checked](docs/GENERIC_GUIDANCE.md) and [historical evaluation results](docs/VERIFICATION.md).
+**Prototype limits** — Guidance depends on what each app exposes through Android Accessibility. Missing labels, custom controls, or ambiguous screen changes can prevent Amelivo from verifying a step. See [how guidance is checked](mvp/docs/GENERIC_GUIDANCE.md) and [historical evaluation results](mvp/docs/VERIFICATION.md).
+
+## Submission materials
+
+| Folder | Contents |
+| --- | --- |
+| [MVP](mvp/) | Android app, Gradle project, Python agent and gateway, optional travel demo, technical documentation and tools. |
+| [Evidence](evidence/) | Research, testing, earlier prototypes, screenshots and restricted evidence links. |
+| [Resources](resources/) | Product requirements, roadmap and project reference inventory. |
+| [Deliverables](deliverables/) | Assignment presentations, final demo video, screenshots and links to original presentation files. |
+
+Participant-level materials remain in the [original Google Drive folder](https://drive.google.com/drive/folders/1mSAfljnH9WcZR6q3fv3X9J0F8h8EWU1T). Request access from the owner if required. The installable Android APK is available from the release linked at the top of this README.
