@@ -8,7 +8,7 @@
 | A4 — Decision Gate | [PowerPoint](assignments/A4_Decision_Gate_Group6_presentation_ready_v3.pptx) |
 | A5 | [PDF](assignments/Amelivo_Assignment5_merged.pdf) · [Amelivo_Assignment5.pptx](https://docs.google.com/presentation/d/1VhSWWPVIpDjIiESjEM5qTEvy0wMO0yTp/edit?usp=drivesdk&rtpof=true&sd=true) (original PowerPoint in Drive) |
 | A6 | [Assignment_6_presentation.pptx](https://docs.google.com/presentation/d/1lwlojAwmSgXK8CL5wiC5kOLcjVDDipno/edit?usp=drivesdk&rtpof=true&sd=true) (original PowerPoint in Drive) |
-| A7 — Readiness Decision Review | [PowerPoint](assignments/Amelivo%20%E2%80%94%20A7%20Readiness%20Decision%20Review%20(appendix%20final).pptx) |
+| A7 — Readiness Decision Review | [PowerPoint](assignments/Amelivo%20%E2%80%94%20A7%20Readiness%20Decision%20Review%20%28appendix%20final%29.pptx) |
 
 ## Final demo and visuals
 

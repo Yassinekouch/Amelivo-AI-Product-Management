@@ -14,6 +14,7 @@ Original source: [Amelivo project Drive](https://drive.google.com/drive/folders/
 ## Technical and visual evidence already in the repository
 
 - [Historical research](../mvp/docs/RESEARCH.md), [observations](../mvp/docs/OBSERVATIONS.md), [verification](../mvp/docs/VERIFICATION.md), [V1 verification](../mvp/docs/VERIFICATION_V1.md), [V0.3 verification](../mvp/docs/VERIFICATION_V03.md).
+- [Screenshot catalogue](screenshots/) — documented early-version images and the presentation capture set.
 - [Historical UI images](../mvp/docs/images/).
 - [Presentation screenshots](../deliverables/presentation-assets/screenshots/) and [verified video frames](../deliverables/presentation-assets/preview/verified/).
 - [Assignment presentations](../deliverables/assignments/) document earlier iterations and decisions.
