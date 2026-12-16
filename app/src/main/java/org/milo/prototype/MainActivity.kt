@@ -389,6 +389,9 @@ class MainActivity : Activity() {
         sheet.content(Ui.eyebrow(this,"More").apply { setPadding(0,Ui.dp(context,18),0,0) })
         sheet.content(Ui.row(this,"Voice settings","Voice controls: More → Voice & display.") { try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) } catch(_:Exception) { startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) } })
         sheet.content(Ui.row(this,"AI connection") { startActivity(Intent(this,AiSettingsActivity::class.java)) })
+        sheet.content(Ui.row(this,"Sharing approval","Choose when to ask before sending to AI") {
+            SharingMode.choose(this,false) {}.show()
+        })
         sheet.content(Ui.row(this,"Privacy & screen sharing","What Amelivo reads and sends") { privacy() })
         sheet.action("Done",Ui.Style.PRIMARY).show()
     }

@@ -23,7 +23,7 @@ class AmelivoService : AccessibilityService() {
             get()=connection.get()?.takeIf { it.serviceInfo!=null }
             private set(value) { connection=java.lang.ref.WeakReference(value) }
     }
-    var active = false; private set
+    @Volatile var active = false; private set
     private val handler=Handler(Looper.getMainLooper())
     private var overlay: View?=null
     private var idleEntry:View?=null
@@ -229,7 +229,12 @@ class AmelivoService : AccessibilityService() {
     private var continuous=false
     private var ai:AiClient?=null
     private val executor=java.util.concurrent.Executors.newSingleThreadExecutor()
-    private var requestVersion=0
+    @Volatile private var requestVersion=0
+        set(value) {
+            field=value
+            approval.cancel()
+        }
+    private val approval=SharingApproval(this,{ it==requestVersion && active },{ stopWithFeedback() })
     private var busy=false
     private var voiceScreen:Guide.Screen?=null
     private var voiceVisible=false
@@ -244,7 +249,7 @@ class AmelivoService : AccessibilityService() {
             earlyReadPending=false
             if(!active) return
             if(finishingTask) return
-            if(choiceDialog?.isShowing == true || FlowActivity.hasOpenPages || voiceVisible) { handler.postDelayed(this,700); return }
+            if(approval.showing || choiceDialog?.isShowing == true || FlowActivity.hasOpenPages || voiceVisible) { handler.postDelayed(this,700); return }
             // Read the underlying application window, never Amelivo's overlay/dialog.
             lastScreenRead=SystemClock.uptimeMillis()
             val current=readScreen()
@@ -449,7 +454,7 @@ class AmelivoService : AccessibilityService() {
         if(active) return true
         removeIdleEntry()
         helpHiddenByUser=false
-        active=true; continuous=acrossApps; privateApps.clear(); panel=false; compact=false; overlayPositioned=false; more=false; demoAi=false; proactive=false; offered=false; quietHint=false; allowedApps.clear(); ai=AiClient(this)
+        active=true; continuous=acrossApps; privateApps.clear(); panel=false; compact=false; overlayPositioned=false; more=false; demoAi=false; proactive=false; offered=false; quietHint=false; allowedApps.clear(); ai=AiClient(this).also { it.approval=approval }
         screen=Guide.Screen("unknown",emptySet(),false); changedAt=SystemClock.elapsedRealtime()
         tts=TextToSpeech(this) { status ->
             voiceReady=status==TextToSpeech.SUCCESS
@@ -1072,6 +1077,10 @@ class AmelivoService : AccessibilityService() {
     }
     private fun demoQuestion()="Help me finish this ${if(screen.key.contains(":flight:")) "flight" else "train"} booking. Give me one gentle next step for the current screen."
     private fun consentDemoAi() {
+        if(!SharingMode.chosen(this)) {
+            overlayDialog(SharingMode.choose(this,true) { if(active) consentDemoAi() })
+            return
+        }
         if(!screen.isBookingDemo) return
         if(demoAi) { sendQuestion(screen,demoQuestion(),true); return }
         overlayDialog(Ui.sheet(this,"Would you like step-by-step help?","Daytrip’s visible journey details and buttons will be shared with the AI help service. You make every tap. You can stop anytime.",true)
@@ -1220,6 +1229,10 @@ class AmelivoService : AccessibilityService() {
             .footer("Stop" to { stopWithFeedback() }))
     }
     private fun review(question:String,newTask:Boolean=false) {
+        if(!SharingMode.chosen(this)) {
+            overlayDialog(SharingMode.choose(this,true) { if(active) review(question,newTask) })
+            return
+        }
         val snapshot=readScreen(); screen=snapshot
         if(!snapshot.isBookingDemo && ScreenPolicy.sensitive(listOf(question))) { say(Guide.PAUSED); return }
         val startsTask=newTask || !taskActive || awaitingLaunch

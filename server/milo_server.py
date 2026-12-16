@@ -254,8 +254,16 @@ def agnes_json(instructions, user, schema):
     return fenced.group(1) if fenced else content
 
 
+_preview = threading.local()
+_pending = {}
+_pending_lock = threading.Lock()
+
+
 def model_json(prompt, body, schema, max_tokens=350, agnes_hint=""):
     """One schema-constrained model call for planning/agent decisions. Returns the raw JSON text."""
+    preview = getattr(_preview, "before_send", None)
+    if preview:
+        preview(json.loads(body))
     if PROVIDER=="ollama":
         result=post_json("http://127.0.0.1:11434/api/chat",{"model":MODEL,"stream":False,"format":schema,"keep_alive":"10m","options":{"temperature":0,"num_predict":max_tokens,"num_ctx":8192},"messages":[{"role":"system","content":prompt},{"role":"user","content":body}]})
         return result["message"]["content"]
@@ -378,11 +386,34 @@ AGENT = Agent(PROVIDER, lambda data: validate(data), lambda context: generate(co
 
 
 class Handler(BaseHTTPRequestHandler):
+    def stream_event(self, event):
+        self.wfile.write(json.dumps(event, ensure_ascii=False).encode() + b"\n")
+        self.wfile.flush()
+
+    def before_send(self, data):
+        if getattr(self, "declined", False):
+            raise ConnectionAbortedError()
+        key = secrets.token_hex(24)
+        decision = threading.Event()
+        with _pending_lock:
+            _pending[key] = decision
+        self.declined = True
+        try:
+            self.stream_event({"preview": data, "id": key})
+            if not decision.wait(180) or not getattr(decision, "approved", False):
+                raise ConnectionAbortedError()
+            self.declined = False
+        finally:
+            with _pending_lock:
+                _pending.pop(key, None)
+
     def log_message(self, *args):
         pass
 
     def respond(self, code, data):
         diagnostic.emit("http_response", status=code)
+        if getattr(self, "streaming", False):
+            return self.stream_event({"status": code, "data": data})
         raw = json.dumps(data).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -416,6 +447,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return self.respond(401, {"error": "pairing_required"})
+        if self.path == "/approval":
+            key = self.headers.get("X-Preview-Id", "")
+            with _pending_lock:
+                decision = _pending.pop(key, None)
+                if decision:
+                    decision.approved = self.headers.get("X-Approve") == "yes"
+                    decision.set()
+            return self.respond(200 if decision else 410, {})
+        if self.path in ("/preview/ask", "/preview/plan", "/preview/agent"):
+            self.path = self.path.removeprefix("/preview")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            self.streaming = True
+            _preview.before_send = self.before_send
         if self.path not in ("/ask","/plan","/agent"):
             return self.respond(404, {})
         request_id = self.headers.get("X-Amelivo-Request", "")
@@ -424,7 +473,10 @@ class Handler(BaseHTTPRequestHandler):
         def log_line(line):
             print(f"AmelivoLoop request={request_id} {line}", file=sys.stderr, flush=True)
         with diagnostic.tracing(log_line, PRIVATE, self.path):
-            return self._handle_post()
+            try:
+                return self._handle_post()
+            finally:
+                _preview.before_send = None
 
     def _handle_post(self):
         try:

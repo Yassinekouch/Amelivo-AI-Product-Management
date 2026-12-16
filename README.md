@@ -1,123 +1,70 @@
-# Amelivo · Android AI guide
+# Amelivo
 
-Amelivo is a university course project that helps older adults use Android apps. Tell it what you want to do, such as “Make the text bigger.” It reads the current screen, suggests one step, and highlights the control when it can locate it. You perform the taps, typing, and gestures yourself.
+**EPFL CS-500 · AI Product Management · Android course project**
 
-This README describes **`mobile-direct-ai`**. New installations can run the Agent on the phone and connect directly to an HTTPS model API. The computer-gateway option remains available. The [v0.4.0 release](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/tag/v0.4.0) is an older build.
+[![Download APK](https://img.shields.io/badge/Download_APK-Android_9%2B-28558C?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/download/v0.5.0-demo/Amelivo-debug.apk)
 
-## Test on another person's phone
+[Release notes and SHA-256](https://github.com/Yassinekouch/Amelivo-AI-Product-Management/releases/tag/v0.5.0-demo) · Debug build for 64-bit ARM and x86_64 devices
 
-Build `:app:assembleDebug` and send `app/build/outputs/apk/debug/app-debug.apk` to the tester. This branch supports Android 9+ on **64-bit ARM phones** (and x86_64 emulators). The APK includes the Python runtime; the tester does not install Python or connect a computer.
+Amelivo helps older adults complete everyday tasks on Android. Say or type **“Make the text bigger”** and Amelivo guides you through Settings, one step at a time. You make every tap and swipe.
 
-In **Settings → AI connection**, enter the HTTPS API base address, model name and API key. Tap **Check connection**, then **Save and finish**. The service must support OpenAI-compatible `/chat/completions` with system messages and JSON text responses. There is no shared key in the APK: each tester configures a key on their own phone. Requests use that account's quota. See [phone setup and testing](docs/MOBILE_TESTING.md).
+[Watch the demo](presentation-assets/Amelivo-Demo-1080p.mp4) · [Phone setup](docs/MOBILE_TESTING.md) · [Developer guide](docs/DEVELOPMENT.md)
 
-```text
-Android App + embedded Agent/Generator → HTTPS model API
-```
+## How it works
 
-Direct mode bundles the existing `agent.py`, `generation.py` and validators from `milo_server.py` at build time. It starts no HTTP server. Task state remains in phone RAM; Android Keystore encrypts the saved API key. A stopped or expired session loses its state, and an Android process restart starts fresh. Direct-provider retention follows the selected provider's policy; the app does not assume zero retention. Sharing details include previous observations and task measurements when sent again to the model.
+1. **Describe your goal.** Choose **Talk to me**, **Type instead**, or a suggested task.
+2. **Review what you share.** Check the request and app list before starting.
+3. **Follow the highlight.** Amelivo reads the current screen through Android Accessibility and highlights the next control when it can locate it.
+4. **Check the result.** Amelivo reads the screen again and compares the outcome with your goal. If you move the font slider left by mistake, it can guide you back to the right.
 
-## How Agent mode works with an optional computer gateway
+Amelivo checks the suggested action and task completion separately. A valid next step does not mean the task is finished.
 
-```text
-Android App → Python gateway on your computer → Ollama or Agnes
-            ← one verified suggestion or a question ←
-```
+## Quick start
 
-The **gateway** is the local Python service listening on port `8765`. The Android app sends it the task goal and the text, controls, and state it can read through Android Accessibility. The gateway stores task progress in memory and requests model guidance when needed. With Ollama, inference runs on your computer. With Agnes, the gateway calls the remote API.
+The default setup runs the guidance logic on the phone and connects to a model over HTTPS. It requires an internet connection and your own API key. The APK includes Python, so you can disconnect the computer after installation.
 
-1. **Start a task.** The Agent works from the current screen when possible. If it proposes opening an app or site, it shows a plan first. You tap **Let’s begin** to open it.
-2. **Follow one step.** The Agent gives an instruction, asks a question, or suggests another route. The app highlights a target when it can locate it.
-3. **Check the result.** A screen change or **I did it** triggers another read. The model defines observable success criteria, generates one suggestion, and independently reviews it against the whole goal and observed evidence. Generic numeric operators check actual initial/current measurements. Other outcomes require current evidence approved by the reviewer. Unchanged, opposite or unavailable measurements cannot satisfy a relative numeric criterion.
+**Device** — Android 9 or later on a 64-bit ARM phone or an x86_64 emulator. Android 15 is a good starting point.
 
-There are no task-specific font, navigation, calendar, forecast or booking branches in the generator. Installed-app choices and public HTTPS destinations come from the model and still require the person's approval. The program retains generic privacy, protocol, control-role, evidence-membership, numeric-comparison and session rules. See [the pipeline and its limits](docs/GENERIC_GUIDANCE.md).
+**Install** — Download the APK above, open it on your Android device, then skip to **Connect and try it**.
 
-**Settings → Agent mode (beta)** is on by default. Guided tasks use `/agent`, retaining criteria, first measurements and one previous public observation in gateway RAM until Stop or session expiry after 30 minutes of inactivity. `/ask` uses the same generator without retained session state. These observations can be included in later model calls; raw editable-field values remain excluded. No request contents are logged to disk.
+**Build from source (optional)** — Install Android SDK Platform 37, Platform-Tools, and JDK 25. Set `ANDROID_HOME` to your SDK directory. Start an emulator or connect a phone with USB debugging enabled, then run from the repository root.
 
-Amelivo shares accessibility text and control state. It does not send screenshots or raw editable-field values to the model. It previews what will be shared when you submit a task or question. During an active task, it also shares permitted screen updates to check progress. **Stop** ends the help session.
+| Platform | Build and install |
+| --- | --- |
+| Windows PowerShell | `.\gradlew.bat :app:installDebug` |
+| macOS / Linux | `./gradlew :app:installDebug` |
 
-**What you share** is the single sharing entry before a task, with the task always visible. It shows app icons and names plus up to four screen items, combining duplicate screen text and controls. Extra apps, screen items and secondary context remain available in compact disclosures. During guidance, **Shared for this step** appears directly on the help card; tap it to see the content acknowledged by the help service for that step. Multiple requests within one step are combined. The next step starts a fresh receipt; unconfirmed requests never reuse an earlier receipt. Stopping clears it. This presentation does not change the request payload. The gateway can use part of a request or answer from phone controls alone. Its in-memory Agent session expires after 30 minutes of inactivity. The provider may retain material forwarded to it under its own terms.
+**Connect and try it**
 
-For a confirmed self-hosted zero-retention deployment, build with `-PmiloZeroRetentionEndpoint=https://your-deployment.example`. The short “does not save” notice appears only when the configured help-service address matches that deployment. This setting controls the notice. The deployment must implement the promised retention behavior across its models, logs and storage.
+1. Open Amelivo and go to **Settings → AI connection**.
+2. Enter the HTTPS API base URL, model name, and API key. The provider must support OpenAI-compatible `/chat/completions` and JSON responses.
+3. Tap **Check connection**, then **Save and finish**.
+4. Select **Make text bigger**. Enable Amelivo in Android Accessibility settings when prompted, review the sharing options, and tap **Start task**.
 
-## Run this branch on Windows
+For voice input on an emulator, enable **Extended Controls → Microphone → Enable Host Microphone Access**. If offline recognition is unavailable, you can use Android’s online speech service or type instead.
 
-You need Python 3.10 or newer, Android Studio with SDK 37 and Android SDK Platform-Tools, the project’s Gradle daemon toolchain (JDK 25), and a running Android emulator or USB-debugging device. The app supports Android 9 and later. The Agent tests described below used an Android 35 emulator.
+## Privacy and control
 
-From a clone of the repository, run these commands in PowerShell:
+On your first task, choose when Amelivo should ask before sharing a step. Change this later in **Settings → Sharing approval**.
 
-```powershell
-git switch mobile-direct-ai
+| Mode | What happens |
+| --- | --- |
+| **Ask me first** | Amelivo waits for your approval before sharing each step. |
+| **Auto-send** | A four-second preview appears. Tap **Your privacy** to pause and inspect the details. Amelivo also pauses if it detects sensitive information. |
 
-# Use the actual SDK Location shown in Android Studio's SDK Manager.
-$env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
-$env:ANDROID_HOME = $env:ANDROID_SDK_ROOT
-$adb = Join-Path $env:ANDROID_SDK_ROOT 'platform-tools\adb.exe'
-& $adb devices
-.\gradlew.bat :app:assembleDebug
-```
+A step can include your request, app names, screen labels, control values, device details, and relevant task history. The same approval covers generating and checking guidance for that step. Amelivo excludes screenshots and raw editable-field values from guidance requests.
 
-Once your emulator or phone appears as `device`, choose a model provider:
+**Stop** ends the session. Amelivo can remember successful routes locally for future tasks. The selected provider’s retention policy and API charges apply. Sensitive information may still appear in screen labels, so use a demo account and avoid passwords or payment details.
 
-**Agnes remote API** — enter your key at the masked prompt:
+## Explore the project
 
-```powershell
-$env:AMELIVO_PROVIDER = 'agnes'
-$env:AMELIVO_MODEL = 'agnes-2.5-flash'
-$env:AGNES_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Agnes API key' -AsSecureString)).Password
-try {
-    python tools\start_milo.py --switch-provider
-} finally {
-    Remove-Item Env:AGNES_API_KEY
-}
-```
+| Component | Where to start |
+| --- | --- |
+| Android interface and screen reading | [App source](app/src/main/java/org/milo/prototype/) |
+| Task state and next-step decisions | [Agent](server/agent.py) |
+| Guidance generation and verification | [Generator](server/generation.py) |
+| Optional computer gateway for Ollama or Agnes | [Launcher](tools/start_milo.py) · [Gateway](server/milo_server.py) |
 
-**Ollama local model** — install [Ollama](https://ollama.com/) on your computer and download the model:
+The optional gateway uses the same guidance code as the phone. Use the gateway from this checkout so it supports sharing previews.
 
-```powershell
-ollama pull qwen2.5:7b
-$env:AMELIVO_PROVIDER = 'ollama'
-$env:AMELIVO_MODEL = 'qwen2.5:7b'
-python tools\start_milo.py --switch-provider
-```
-
-The launcher installs `app/build/outputs/apk/debug/app-debug.apk`, forwards port `8765` over ADB, pairs the app and opens it. Keep the gateway and device connection running while you use AI guidance. The API key stays on the computer. Keep the pairing configuration in `.local/` private.
-
-On macOS or Linux, use `./gradlew :app:assembleDebug` and `python3 tools/start_milo.py`. Set `ANDROID_SDK_ROOT` to your SDK location and configure the same provider variables in your shell.
-
-## Start a task
-
-1. Open Amelivo and tap **Start help**. On first use, follow the prompt to enable Amelivo in Android Accessibility settings and agree to screen sharing.
-2. Open the app you want help with, or enter your goal in Amelivo. Tap **Continue**, review the request, then tap **Start guided task**.
-3. Follow the help card. Tap **I did it** to check an action, **Check screen** to read again, or **Reply** when Amelivo asks a question. Tap **Stop** to end assistance.
-
-## What has been tested
-
-The gateway suite has **87 passing tests** that run without a model or API key:
-
-```sh
-python -m unittest discover -s server
-```
-
-The following are historical results from gateway 54, not acceptance results for gateway 56. Re-run live tests after changing the model or pipeline:
-
-| Scenario | Result |
-|---|---|
-| Increase Android font size | **Passed.** Confirming without changing the value left the task open. A real slider drag changed Android’s font scale and the Agent reported completion. |
-| Lower Android media volume | **Passed.** The Agent retained the earlier value while the slider was out of view and verified the decrease. |
-| View train details from an already-filled route | **Passed** on the controlled train page in Chrome. |
-| Save a calendar draft | **Passed** on the controlled calendar page in Chrome. The Agent waited for the save confirmation. |
-| Change the destination from Zurich to Bern | **Failed** on the controlled train page. The route changed to Bern, but the Agent asked the user to enter Bern again. |
-
-The Chrome scenarios exercise real Android accessibility, user interactions, gateway requests and live model responses against test pages. Official SBB and native Google Calendar flows remain unverified on this branch.
-
-[Test commands and fixtures](docs/DEVELOPMENT.md) · [Historical verification](docs/VERIFICATION.md)
-
-## Where to look in the code
-
-| Path | Role |
-|---|---|
-| [`app/`](app/) | Android UI, Accessibility service, help overlay and emulator tests. |
-| [`server/agent.py`](server/agent.py) | Agent session, task events, state comparison and next-step decisions. |
-| [`server/milo_server.py`](server/milo_server.py) | Local gateway endpoints, model calls and response validation. |
-| [`tools/start_milo.py`](tools/start_milo.py) | Starts the gateway, installs the APK and pairs the device. |
-| [`travel-demo/`](travel-demo/) | Separate fictional booking demo used for earlier tests. |
+**Prototype limits** — Guidance depends on what each app exposes through Android Accessibility. Missing labels, custom controls, or ambiguous screen changes can prevent Amelivo from verifying a step. See [how guidance is checked](docs/GENERIC_GUIDANCE.md) and [historical evaluation results](docs/VERIFICATION.md).

@@ -64,6 +64,7 @@ object AiConfig {
 }
 
 class AiClient(private val context:Context) {
+    internal var approval:SharingApproval?=null
     internal val routes=SuccessfulRoutes(context)
     @Volatile internal var lastShared:List<SharingUi.Section>?=null
         private set
@@ -71,19 +72,56 @@ class AiClient(private val context:Context) {
     internal fun clearShared(version:Int=0) { lastShared=null; requestId.set(version) }
     private fun trace(message:String)=android.util.Log.d("AmelivoLoop","request=${requestId.get() ?: 0} $message")
 
-    private fun send(conn:HttpURLConnection,payload:JSONObject,record:Boolean=true):Int {
-        conn.setRequestProperty("X-Amelivo-Request",(requestId.get() ?: 0).toString())
-        trace("gateway_send")
-        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-        val status=conn.responseCode
-        trace("gateway_response status=$status")
-        if(record && status==200) {
-            // A step may make more than one request (planning or session recovery).
-            lastShared=(lastShared.orEmpty()+SharingUi.sections(payload)).groupBy { it.title }.values.map { group ->
-                group.first().copy(lines=group.flatMap { it.lines }.distinct(),apps=group.flatMap { it.apps }.distinctBy { it.packageName })
-            }
+    private fun remember(sections:List<SharingUi.Section>) {
+        lastShared=(lastShared.orEmpty()+sections).groupBy { it.title }.values.map { group ->
+            group.first().copy(lines=group.flatMap { it.lines }.distinct(),apps=group.flatMap { it.apps }.distinctBy { it.packageName })
         }
-        return status
+    }
+    private fun rememberModel(data:JSONObject) {
+        val sections=SharingUi.modelSections(data)
+        remember(sections)
+    }
+
+    private fun gateway(route:String,payload:JSONObject,token:String,record:Boolean=true):Pair<Int,JSONObject?> {
+        val version=requestId.get() ?: 0
+        val gate=approval.takeIf { record }
+        val endpoint=AiConfig.endpoint(context).trimEnd('/')
+        fun connect(path:String)=(URL(endpoint+path).openConnection() as HttpURLConnection).apply {
+            requestMethod="POST"; connectTimeout=6000; readTimeout=120000; instanceFollowRedirects=false
+            setRequestProperty("Content-Type","application/json")
+            setRequestProperty("Authorization","Bearer $token")
+            setRequestProperty("X-Amelivo-Request",version.toString())
+            doOutput=true
+        }
+        if(gate!=null && !gate.approve(version,payload)) return 499 to null
+        // The separate path fails closed with older servers that cannot pause model calls.
+        val conn=connect(if(gate!=null) "/preview$route" else route)
+        connection=conn
+        try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            if(record) remember(SharingUi.sections(payload))
+            val code=conn.responseCode
+            if(code!=200) return code to errorBody(conn)
+            conn.inputStream.bufferedReader().use { reader ->
+                if(gate==null) return 200 to JSONObject(reader.readText().take(16000))
+                while(true) {
+                    val event=JSONObject(reader.readLine() ?: return 503 to null)
+                    if(event.has("status")) return event.getInt("status") to event.optJSONObject("data")
+                    val data=event.getJSONObject("preview")
+                    val id=event.getString("id")
+                    require(id.matches(Regex("[a-f0-9]{48}")))
+                    val allow=gate.approve(version,data,payload)
+                    val reply=connect("/approval")
+                    try {
+                        reply.setRequestProperty("X-Preview-Id",id)
+                        reply.setRequestProperty("X-Approve",if(allow) "yes" else "no")
+                        reply.outputStream.close()
+                        if(reply.responseCode!=200 || !allow) return 499 to null
+                        rememberModel(data)
+                    } finally { reply.disconnect() }
+                }
+            }
+        } finally { conn.disconnect(); if(connection===conn) connection=null }
     }
 
     data class LaunchPlan(val app:String="",val url:String="",val result:String="",val clarification:String="",val summary:String="")
@@ -118,38 +156,20 @@ class AiClient(private val context:Context) {
         val token=AiConfig.token(context)
         require(token.isNotEmpty() && AiConfig.validEndpoint(AiConfig.endpoint(context)))
         val payload=planPayload(goal,apps,dialogue)
-        if(AiConfig.direct(context)) {
-            val (code,result)=directRequest("/plan",payload)
-            require(code==200 && result!=null)
-            val app=result.optString("app_package"); val url=result.optString("url")
-            require((app.isEmpty() || app in apps) && AiConfig.validLaunchUrl(url) && (app.isEmpty() || url.isEmpty()))
-            return LaunchPlan(app,url,result.optString("desired_result"),result.optString("clarification"),result.optString("summary"))
-        }
-        val conn=URL(AiConfig.endpoint(context)+"/plan").openConnection() as HttpURLConnection
-        connection=conn
-        try {
-            conn.requestMethod="POST"; conn.connectTimeout=6000; conn.readTimeout=90000; conn.instanceFollowRedirects=false
-            conn.setRequestProperty("Content-Type","application/json"); conn.setRequestProperty("Authorization","Bearer $token"); conn.doOutput=true
-            require(send(conn,payload)==200)
-            val result=JSONObject(conn.inputStream.bufferedReader().use { it.readText().take(12000) })
-            val app=result.optString("app_package")
-            require(app.isEmpty() || app in apps)
-            val url=result.optString("url")
-            require(AiConfig.validLaunchUrl(url) && (app.isEmpty() || url.isEmpty()))
-            return LaunchPlan(app,url,result.optString("desired_result").take(250),result.optString("clarification").take(250),result.optString("summary").take(900))
-        } finally { conn.disconnect(); if(connection===conn) connection=null }
+        val (code,result)=if(AiConfig.direct(context)) directRequest("/plan",payload) else gateway("/plan",payload,token)
+        require(code==200 && result!=null)
+        val app=result.optString("app_package"); val url=result.optString("url")
+        require((app.isEmpty() || app in apps) && AiConfig.validLaunchUrl(url) && (app.isEmpty() || url.isEmpty()))
+        return LaunchPlan(app,url,result.optString("desired_result").take(250),result.optString("clarification").take(250),result.optString("summary").take(900))
     }
     data class Reply(val text:String,val target:String="",val fromModel:Boolean=false,val status:String="working",val evidence:List<String> = emptyList(),val recovery:Boolean=false,val visibleGuidance:Boolean=false,val progress:String="",val retry:Boolean=false,val action:String="",val approvalReason:String="")
     @Volatile private var connection:HttpURLConnection?=null
     @Volatile private var directTransport:DirectTransport?=null
     fun cancel() { connection?.disconnect(); connection=null; directTransport?.cancel() }
     private fun directRequest(route:String,payload:JSONObject):Pair<Int,JSONObject?> {
-        val transport=DirectTransport(AiConfig.endpoint(context),AiConfig.token(context),requestId.get() ?: 0) { actual ->
-            val sections=SharingUi.modelSections(actual)
-            lastShared=(lastShared.orEmpty()+sections).groupBy { it.title }.values.map { group ->
-                group.first().copy(lines=group.flatMap { it.lines }.distinct(),apps=group.flatMap { it.apps }.distinctBy { it.packageName })
-            }
-        }
+        val version=requestId.get() ?: 0
+        val transport=DirectTransport(AiConfig.endpoint(context),AiConfig.token(context),version,
+            approve={ approval?.approve(version,it,payload) ?: true },shared=::rememberModel)
         directTransport=transport
         return try { DirectAi.request(context,route,payload,transport) }
         finally { if(directTransport===transport) directTransport=null }
@@ -269,17 +289,9 @@ class AiClient(private val context:Context) {
             val (code,result)=directRequest("/ask",payload)
             return if(code==200 && result!=null) parseReply(result,screen) else failure(code,result?.optString("error").orEmpty())
         }
-        val conn=URL(AiConfig.endpoint(context)+"/ask").openConnection() as HttpURLConnection
-        connection=conn
-        try {
-            conn.requestMethod="POST"; conn.connectTimeout=6000; conn.readTimeout=90000; conn.instanceFollowRedirects=false
-            conn.setRequestProperty("Content-Type","application/json"); conn.setRequestProperty("Authorization","Bearer $token"); conn.doOutput=true
-            val status=send(conn,payload)
-            if(status==429) return Reply("I’m finishing the previous screen check. I’ll continue shortly.",retry=true)
-            if(status!=200) return failure(status,errorBody(conn)?.optString("error").orEmpty())
-            val raw=conn.inputStream.bufferedReader().use { it.readText().take(12000) }
-            return parseReply(JSONObject(raw),screen)
-        } finally { conn.disconnect(); if(connection===conn) connection=null }
+        val (status,result)=gateway("/ask",payload,token)
+        if(status==429) return Reply("I’m finishing the previous screen check. I’ll continue shortly.",retry=true)
+        return if(status==200 && result!=null) parseReply(result,screen) else failure(status,result?.optString("error").orEmpty())
     }
 
     // ---- Agent mode (/agent): the gateway keeps a short-lived task session with a plan,
@@ -289,19 +301,13 @@ class AiClient(private val context:Context) {
         val token=AiConfig.token(context)
         require(token.isNotEmpty() && AiConfig.validEndpoint(AiConfig.endpoint(context)))
         if(AiConfig.direct(context)) return directRequest("/agent",payload.put("provider",AiConfig.provider(context)))
-        val conn=URL(AiConfig.endpoint(context)+"/agent").openConnection() as HttpURLConnection
-        connection=conn
         try {
-            conn.requestMethod="POST"; conn.connectTimeout=6000; conn.readTimeout=120000; conn.instanceFollowRedirects=false
-            conn.setRequestProperty("Content-Type","application/json"); conn.setRequestProperty("Authorization","Bearer $token"); conn.doOutput=true
-            val status=send(conn,payload.put("provider",AiConfig.provider(context)),payload.optJSONObject("event")?.optString("type")!="end")
-            if(status!=200) return status to errorBody(conn)
-            return 200 to JSONObject(conn.inputStream.bufferedReader().use { it.readText().take(16000) })
+            return gateway("/agent",payload.put("provider",AiConfig.provider(context)),token,payload.optJSONObject("event")?.optString("type")!="end")
         } catch(_:java.net.SocketTimeoutException) {
             return 504 to JSONObject().put("error","model_timeout")
         } catch(_:java.io.IOException) {
             return 503 to JSONObject().put("error","connection_unavailable")
-        } finally { conn.disconnect(); if(connection===conn) connection=null }
+        }
     }
     private fun turn(code:Int,result:JSONObject?,screen:Guide.Screen?,apps:Map<String,String>):AgentTurn {
         if(code==429) return AgentTurn("","busy",Reply("I’m finishing the previous screen check. I’ll continue shortly.",retry=true))

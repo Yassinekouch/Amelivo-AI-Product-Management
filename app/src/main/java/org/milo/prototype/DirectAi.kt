@@ -32,6 +32,7 @@ internal object DirectAi {
 /** Public methods are called by Python. Never log request bodies or credentials. */
 class DirectTransport internal constructor(
     private val endpoint:String, private val key:String, private val requestId:Int=0,
+    private val approve:(JSONObject)->Boolean={ true },
     private val shared:(JSONObject)->Unit
 ) {
     fun trace(line:String) {
@@ -43,6 +44,8 @@ class DirectTransport internal constructor(
     fun post(body:String,contextData:String):String {
         fun error(code:Int,kind:String)=JSONObject().put("status",code).put("error",kind).toString()
         if(cancelled) return error(499,"cancelled")
+        val data=JSONObject(contextData)
+        if(!approve(data) || cancelled) return error(499,"cancelled")
         val conn=URL(endpoint.trimEnd('/')+"/chat/completions").openConnection() as HttpURLConnection
         connection=conn
         return try {
@@ -53,7 +56,7 @@ class DirectTransport internal constructor(
             conn.setRequestProperty("Authorization","Bearer $key"); conn.doOutput=true
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             // Record the actual model context sent, including previous observations.
-            shared(JSONObject(contextData))
+            shared(data)
             val code=conn.responseCode
             if(code!=200) return error(code,when(code) { 401,403 -> "provider_auth"; 429 -> "provider_busy"; else -> "provider_connection" })
             val raw=conn.inputStream.bufferedReader().use { it.readText().also { text -> require(text.length<=1_000_000) } }

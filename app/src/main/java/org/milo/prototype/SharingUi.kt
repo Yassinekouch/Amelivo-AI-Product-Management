@@ -33,13 +33,16 @@ internal object SharingUi {
     private fun screenItem(context:Context,value:String):View=Ui.text(context,value,19f).apply { setPadding(0,Ui.dp(context,7),0,Ui.dp(context,7)) }
     private fun inset(context:Context)=column(context)
     /** Small disclosure, with a stable label and an announced state. */
-    private fun disclosure(context:Context,label:String,content:View,initiallyOpen:Boolean=false,resource:Int=R.drawable.ic_screen,soft:Boolean=false):View = column(context).apply {
+    private fun disclosure(context:Context,label:String,content:View,initiallyOpen:Boolean=false,resource:Int?=null,soft:Boolean=false,onToggle:()->Unit={}):View = column(context).apply {
         content.visibility=if(initiallyOpen) View.VISIBLE else View.GONE
         val row=LinearLayout(context).apply {
             gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,56)
-            background=Ui.pressable(context,Ui.pale,12)
+            background=if(resource!=null && !soft) Ui.pressable(context,android.graphics.Color.WHITE,14,stroke=Ui.border)
+                else Ui.pressable(context,Ui.pale,16)
             setPadding(Ui.dp(context,14),Ui.dp(context,10),Ui.dp(context,14),Ui.dp(context,10))
             isClickable=true; isFocusable=true
+            if(resource!=null) addView(Ui.artwork(context,resource,28),
+                LinearLayout.LayoutParams(Ui.dp(context,28),Ui.dp(context,28)).apply { marginEnd=Ui.dp(context,10) })
             addView(Ui.text(context,label,18f,true).apply { setTextColor(Ui.green); setPadding(0,0,0,0) },LinearLayout.LayoutParams(0,-2,1f))
             val arrow=Ui.artwork(context,R.drawable.figma_7868f,21).apply { rotation=if(initiallyOpen) 90f else 0f }
             addView(arrow,LinearLayout.LayoutParams(Ui.dp(context,21),Ui.dp(context,21)).apply { marginStart=Ui.dp(context,10) })
@@ -50,6 +53,7 @@ internal object SharingUi {
             }
             describe(initiallyOpen)
             setOnClickListener {
+                onToggle()
                 val open=content.visibility!=View.VISIBLE
                 content.visibility=if(open) View.VISIBLE else View.GONE
                 arrow.rotation=if(open) 90f else 0f
@@ -212,8 +216,8 @@ internal object SharingUi {
     }
     fun launch(context:Context,goal:String,app:App?,website:String?,summary:String,sections:List<Section>?):Ui.Sheet {
         val destination=LinearLayout(context).apply {
-            gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,132)
-            setPadding(Ui.dp(context,18),Ui.dp(context,18),Ui.dp(context,18),Ui.dp(context,18))
+            gravity=Gravity.CENTER_VERTICAL; minimumHeight=Ui.dp(context,104)
+            setPadding(Ui.dp(context,16),Ui.dp(context,14),Ui.dp(context,16),Ui.dp(context,10))
             if(app!=null && website==null) {
                 addView(android.widget.FrameLayout(context).apply {
                     background=Ui.bg(android.graphics.Color.rgb(229,237,246),Ui.dp(context,24).toFloat())
@@ -221,7 +225,7 @@ internal object SharingUi {
                         setImageDrawable(runCatching { context.packageManager.getApplicationIcon(app.packageName) }.getOrDefault(context.packageManager.defaultActivityIcon))
                         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     },android.widget.FrameLayout.LayoutParams(Ui.dp(context,48),Ui.dp(context,48),Gravity.CENTER))
-                },LinearLayout.LayoutParams(Ui.dp(context,80),Ui.dp(context,80)).apply { marginEnd=Ui.dp(context,20) })
+                },LinearLayout.LayoutParams(Ui.dp(context,68),Ui.dp(context,68)).apply { marginEnd=Ui.dp(context,16) })
             } else addView(Ui.icon(context,R.drawable.ic_screen,48),LinearLayout.LayoutParams(Ui.dp(context,48),Ui.dp(context,48)).apply { marginEnd=Ui.dp(context,16) })
             addView(Ui.text(context,website ?: app?.let { appName(context,it) } ?: "Your app",30f,true),LinearLayout.LayoutParams(0,-2,1f))
         }
@@ -229,9 +233,9 @@ internal object SharingUi {
         sheet.content(LinearLayout(context).apply {
             gravity=Gravity.CENTER_VERTICAL
             addView(Ui.text(context,"First, we’ll\nopen…",29f,true),LinearLayout.LayoutParams(0,-2,1f))
-            addView(Ui.companionScene(context,R.drawable.figma_ef7e6,116,108,87,96,4f),LinearLayout.LayoutParams(Ui.dp(context,116),Ui.dp(context,116)).apply { marginEnd=-Ui.dp(context,8) })
+            addView(Ui.companionScene(context,R.drawable.figma_ef7e6,96,90,72,80,4f),LinearLayout.LayoutParams(Ui.dp(context,96),Ui.dp(context,96)))
         })
-        sheet.content(Ui.note(context,destination,outline=R.drawable.figma_dec12_destination).apply { layoutParams=LinearLayout.LayoutParams(-1,-2).apply { marginStart=Ui.dp(context,6); marginEnd=Ui.dp(context,4); topMargin=Ui.dp(context,18); bottomMargin=Ui.dp(context,16) } })
+        sheet.content(Ui.note(context,destination,outline=R.drawable.figma_dec12_destination).apply { layoutParams=LinearLayout.LayoutParams(-1,-2).apply { marginStart=Ui.dp(context,6); marginEnd=Ui.dp(context,4); topMargin=Ui.dp(context,6); bottomMargin=Ui.dp(context,8) } })
             .content(heading(context,"Your goal"))
             .content(Ui.text(context,goal,23f,true))
             .content(Ui.text(context,"You tap. I guide you.",19f))
@@ -290,6 +294,30 @@ internal object SharingUi {
     }
 
     /** Receipt of the actual model context, including retained observations sent again. */
+    fun preview(context:Context,sections:List<Section>,raw:String,onOpen:()->Unit):View {
+        val details=column(context)
+        val groups=sections.groupBy { section ->
+            when(section.title.removePrefix("Earlier: ")) {
+                "Your request","Our recent conversation","Suggested guidance" -> "Your messages" to R.drawable.figma_dec12_keyboard
+                "App","App and screen details","Words on your screen","Buttons and settings",
+                "Button locations","Switches and displayed values","Can the page scroll?" -> "Apps & screen" to R.drawable.ic_screen
+                "Phone and Android","Date and time zone" -> "Your device" to R.drawable.ic_share
+                else -> "Task history" to R.drawable.ic_task
+            }
+        }
+        groups.forEach { (group,items) ->
+            val body=column(context)
+            items.groupBy { it.title }.forEach { (title,entries) ->
+                body.addView(heading(context,title))
+                val lines=entries.flatMap { it.lines+it.apps.map { app -> appName(context,app) } }.distinct()
+                body.addView(Ui.text(context,lines.joinToString("\n"),17f))
+            }
+            details.addView(disclosure(context,group.first,body,resource=group.second))
+        }
+        details.addView(disclosure(context,"All details",Ui.text(context,raw,16f),resource=R.drawable.ic_privacy))
+        return disclosure(context,"Your privacy",details,resource=R.drawable.ic_privacy,soft=true,onToggle=onOpen)
+    }
+
     fun modelSections(data:JSONObject):List<Section> {
         val result=mutableListOf<Section>()
         fun collect(value:JSONObject,earlier:Boolean=false) {
